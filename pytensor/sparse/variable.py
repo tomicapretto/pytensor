@@ -40,6 +40,8 @@ from pytensor.tensor.variable import (
 
 
 def constant(x, name=None):
+    # TODO: Accept both sparse matrices and arrays with scipy_sparse.issparse(x).
+    # Convert matrices to arrays before copying to preserve the index dtype.
     if not isinstance(x, scipy_sparse.spmatrix):
         raise TypeError("sparse.constant must be called on a scipy.sparse.spmatrix")
     try:
@@ -155,6 +157,14 @@ class _sparse_py_operators:
         if not isinstance(args, tuple):
             args = (args,)
 
+        # TODO: Recognize integer lists (including []), 1D NumPy integer arrays
+        # and symbolic integer vectors consistently. Handle boolean masks separately.
+        # TODO: Route x[i] to GetItemList for a vector i, including 1D CSR.
+        # Use GetItem2Lists for x[i, j] only when both indices are vectors.
+        # TODO: Route scalar v[i] and x[i, j] directly to GetItemScalar.
+        # Route v[s], x[i], x[i, s], x[s, j] and x[s, t] to the generalized
+        # GetItem2d (s and t are slices). Let that Op handle rank changes
+        # internally. A row or column is 1D CSR for arrays and 2D for matrices.
         if len(args) == 2:
             scalar_arg_1 = (
                 np.isscalar(args[0]) or getattr(args[0], "type", None) == iscalar
@@ -193,6 +203,8 @@ class _sparse_py_operators:
     def __trunc__(self):
         raise NotImplementedError
 
+    # TODO: Drop @override_dense and delegate to self.T, matching SciPy
+    # sparse arrays. Both spellings preserve sparsity and return self for 1D.
     @override_dense
     def transpose(self):
         raise NotImplementedError

@@ -70,6 +70,11 @@ def numba_funcify_CSM(op, node, **kwargs):
     return csm_constructor
 
 
+# TODO: Implement Remove0 natively so clean avoids object mode. Compact data
+# and indices and rebuild indptr, preserving index width and storage order.
+# See sparse-index-dtypes (b81d33a75) for a reference.
+
+
 @register_funcify_default_op_cache_key(EnsureSortedIndices)
 def numba_funcify_EnsureSortedIndices(op, node, **kwargs):
     inplace = op.inplace
@@ -521,6 +526,8 @@ def numba_funcify_GetItemListGrad(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(GetItem2Lists)
 def numba_funcify_GetItem2Lists(op, node, **kwargs):
+    # TODO: Support broadcasted row and column indices in both the forward
+    # and gradient kernels. Respect the actual index width in each kernel.
     out_dtype = node.outputs[0].type.dtype
 
     @numba_basic.numba_njit
@@ -569,6 +576,8 @@ def numba_funcify_GetItem2Lists(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(GetItem2ListsGrad)
 def numba_funcify_GetItem2ListsGrad(op, node, **kwargs):
+    # TODO: Build CSR/CSC directly from coordinates and sum duplicate
+    # contributions without the dense row_data and row_mask buffers.
     output_format = node.outputs[0].type.format
     out_dtype = node.outputs[0].type.dtype
 
@@ -679,6 +688,12 @@ def numba_funcify_GetItem2ListsGrad(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(GetItem2d)
 def numba_funcify_GetItem2d(op, node, **kwargs):
+    # TODO: Specialize on format, static input/output ranks and scalar axes.
+    # Slice CSR vectors directly and build 1D CSR for array rows or columns.
+    # Keep matrix slices 2D. Include specialization choices in the cache key.
+    # TODO: Use normalized slice bounds and strides (including negative steps)
+    # to map stored indices directly, avoiding dense row/column maps and
+    # arange allocations. Respect the input index width in both kernels.
     input_format = node.inputs[0].type.format
 
     @numba_basic.numba_njit
@@ -798,6 +813,8 @@ def numba_funcify_GetItem2d(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(GetItemScalar)
 def numba_funcify_GetItemScalar(op, node, **kwargs):
+    # TODO: Specialize on static rank. Look up v[i] in the single CSR
+    # segment directly, without constructing a 2D row.
     input_format = node.inputs[0].type.format
     out_dtype = np.dtype(node.outputs[0].type.dtype)
 

@@ -13,6 +13,8 @@ class SparseTensorSharedVariable(TensorSharedVariable, SparseVariable):  # type:
         return self.type.format
 
 
+# TODO: Also register scipy.sparse.sparray here. Keep accepting spmatrix
+# and use SparseTensorType.filter for both shared() and set_value().
 @shared_constructor.register(scipy.sparse.spmatrix)
 def sparse_constructor(
     value, name=None, strict=False, allow_downcast=None, borrow=False, format=None

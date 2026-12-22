@@ -1013,6 +1013,9 @@ class TestEnsureSortedIndices(utt.InferShapeTester):
                 variable, data = sparse_random_inputs(format, shape=shape)
 
                 f = pytensor.function(variable, self.op(*variable))
+                # TODO: Use unsorted inputs, including 1D CSR. Dense values are
+                # unchanged by sorting, so check has_sorted_indices, indices,
+                # indptr and data, allowing any order among duplicate entries.
                 tested = f(*data).toarray()
                 expected = data[0].sorted_indices().toarray()
 
@@ -1039,6 +1042,8 @@ class TestClean(utt.InferShapeTester):
         self.op = clean
 
     def test_op(self):
+        # TODO: Cover unsorted inputs, including 1D CSR, and duplicates that
+        # cancel out. Check the stored entries against the chosen clean semantics.
         for format in sparse.sparse_formats:
             for shape in zip(range(5, 9), range(3, 7)[::-1], strict=True):
                 variable, data = sparse_random_inputs(format, shape=shape)
@@ -1051,6 +1056,8 @@ class TestClean(utt.InferShapeTester):
                 expected.eliminate_zeros()
 
                 assert all(tested.data == expected.data)
+                # TODO: Assert tested.has_sorted_indices and not np.any(tested.data == 0).
+                # The current check passes even if some explicit zeros remain.
                 assert not all(tested.data == 0)
 
                 tested = tested.toarray()

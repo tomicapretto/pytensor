@@ -23,6 +23,8 @@ def _is_sparse(x):
         True iff x is a L{scipy.sparse.spmatrix} (and not a L{numpy.ndarray}).
 
     """
+    # TODO: Use scipy.sparse.issparse(x) for both sparse matrices and arrays.
+    # Keep rejecting unsupported inputs.
     if not isinstance(x, scipy.sparse.spmatrix | np.ndarray | tuple | list):
         raise NotImplementedError(
             "this function should only be called on "
@@ -39,10 +41,14 @@ class SparseTensorType(TensorType, HasDataType):
     Notes
     -----
     Currently, sparse tensors can only be matrices (i.e. have two dimensions).
-
+    # TODO: Update note
     """
 
+    # TODO: Do we have to add any prop here?
     __props__ = ("dtype", "format", "shape")
+
+    # TODO: Replace with *_array?
+    # TODO: Do we really need bsr_matrix and/or bsr_array?
     format_cls = {
         "csr": scipy.sparse.csr_matrix,
         "csc": scipy.sparse.csc_matrix,
@@ -62,6 +68,7 @@ class SparseTensorType(TensorType, HasDataType):
         "complex128": (complex, "pytensor_complex128", "NPY_COMPLEX128"),
         "complex64": (complex, "pytensor_complex64", "NPY_COMPLEX64"),
     }
+    # TODO: ndim is not forced to be 2 anymore?
     ndim = 2
 
     def __init__(
@@ -76,9 +83,7 @@ class SparseTensorType(TensorType, HasDataType):
             shape = (None, None)
 
         if format not in self.format_cls:
-            raise ValueError(
-                f'unsupported format "{format}" not in list',
-            )
+            raise ValueError(f'unsupported format "{format}" not in list')
 
         self.format = format
 
@@ -99,6 +104,8 @@ class SparseTensorType(TensorType, HasDataType):
         return type(self)(format, dtype, shape=shape, **kwargs)
 
     def filter(self, value, strict=False, allow_downcast=None):
+        # TODO: Keep accepting SciPy sparse matrices for backward compatibility,
+        # but convert them to sparse arrays here so Ops always receive arrays.
         if isinstance(value, Variable):
             raise TypeError(
                 "Expected an array-like object, but found a Variable: "
@@ -210,15 +217,24 @@ class SparseTensorType(TensorType, HasDataType):
         )
 
     def is_valid_value(self, a):
+        # TODO: Once filter returns sparse arrays, check for the internal array type here.
         return scipy.sparse.issparse(a) and (a.format == self.format)
 
     def get_shape_info(self, obj):
+        # TODO: Do not request int32 anymore, allow for both int32 or both int64
         obj = self.filter(obj)
         assert obj.indices.dtype == "int32"
         assert obj.indptr.dtype == "int32"
         return (obj.shape, obj.data.size, obj.indices.size, obj.indptr.size, obj.nnz)
 
     def get_size(self, shape_info):
+        # TODO: Check teh following suggestion:
+        # def get_shape_info(self, obj):
+        #     obj = self.filter(obj)
+        #     return (obj.shape, obj.data.nbytes, obj.indices.nbytes, obj.indptr.nbytes, obj.nnz)
+
+        # def get_size(self, shape_info):
+        #     return sum(shape_info[1:4])
         return (
             shape_info[1] * np.dtype(self.dtype).itemsize
             + (shape_info[2] + shape_info[3]) * np.dtype("int32").itemsize

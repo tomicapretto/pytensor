@@ -279,6 +279,8 @@ class SpSum(Op):
         x = psb.as_sparse_variable(x)
         assert x.format in ("csr", "csc")
 
+        # TODO: For 1D CSR, axis=0 reduces to a scalar just like axis=None.
+        # Reject axis=1 and keep perform and infer_shape consistent with shape ().
         if self.axis is not None:
             out_shape = (None,)
         else:
@@ -300,6 +302,9 @@ class SpSum(Op):
         (gz,) = gout
         if x.dtype not in psb.continuous_dtypes:
             return [x.zeros_like(dtype=config.floatX)]
+        # TODO: For 1D CSR with axis=0, use the axis=None path in both
+        # pullbacks. The structured gradient is gz * sp_ones_like(x) with
+        # scalar gz. Row and column scaling only apply to 2D inputs.
         if self.structured:
             if self.axis is None:
                 r = gz * psb.sp_ones_like(x)

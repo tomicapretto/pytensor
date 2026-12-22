@@ -35,6 +35,9 @@ def local_csm_properties_csm(fgraph, node):
     *args directly.
 
     """
+    # TODO: Preserve the output dtypes declared by the property extractor
+    # for both CSM and CSA. Only reuse indices and indptr if both match the
+    # expected width, and cast shape to int64 if needed.
     if node.op == sparse.csm_properties:
         (csm,) = node.inputs
         if csm.owner and (csm.owner.op == sparse.CSC or csm.owner.op == sparse.CSR):

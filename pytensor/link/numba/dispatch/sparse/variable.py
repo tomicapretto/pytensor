@@ -334,6 +334,10 @@ def overload_sparse_ndim(matrix):
 
 @overload_attribute(CSMatrixType, "T")
 def overload_sparse_T(matrix):
+    # TODO: Check why the 2D transpose copies all three buffers (207b0c6e0).
+    # Verify aliasing, reference lifetimes and in-place consumers before
+    # sharing buffers. Direct uses of .T inside kernels should return 1D CSR
+    # unchanged even though symbolic vector transposes create no node.
     match matrix:
         case CSRMatrixType():
             builder = csc_matrix_from_components
@@ -553,6 +557,10 @@ def overload_tocsc(matrix):
 
 @overload_method(CSMatrixType, "toarray")
 def overload_toarray(matrix):
+    # TODO: Make ndim part of CSMatrixType and specialize this overload at
+    # compile time for 1D CSR, 2D CSR and 2D CSC. Use += in all three kernels
+    # to accumulate duplicate entries, e.g. dense[indices[k]] += matrix.data[k]
+    # for 1D CSR.
     match matrix:
         case CSRMatrixType():
 

@@ -1,6 +1,39 @@
 """
 Classes for handling sparse matrices.
 
+Migration note for sparse arrays
+-------------------------------
+Use SciPy sparse arrays internally wherever possible. If the user requests
+a sparse matrix, return a SciPy sparse matrix for that output. Wrapping the
+result alone is insufficient when the operation itself has different semantics.
+In those cases, override the array implementation for matrix inputs.
+For example, use ``@`` for matrix products. To square a matrix represented
+internally by an array ``a``, use ``a @ a``. Both ``a * a`` and ``a ** 2``
+operate elementwise on arrays. Keep PyTensor's symbolic ``*`` elementwise.
+
+Prefer extending existing Ops for new ranks. Determine the output type in
+``make_node`` and handle rank changes inside ``perform`` and backend kernels.
+Share local helpers where useful. Avoid extra graph nodes just to reshape
+a sparse array or extract and rebuild its components.
+
+TODO: Add ``CSAData`` and ``CSAWithData`` to simplify graphs that read or
+replace stored values without extracting indices, pointers and shape.
+
+.. code-block:: python
+
+    data = csa_data(x)
+    sin_x = csa_with_data(x, pt.sin(data))
+    grad_x = csa_with_data(x, g_data)  # Pullback of csa_data(x)
+
+When the data length is known to match, rewrite
+``csa_data(csa_with_data(x, data))`` as ``data``.
+
+When deprecating sparse matrices, emit one ``FutureWarning`` per process on
+the first use of the public matrix API. Keep imports and array use silent.
+Follow ``LLVMLinker.fgraph_convert`` in ``pytensor/link/llvm/linker.py`` and
+share a module-level flag across all matrix constructors. Use
+``skip_file_prefixes`` to point to the caller outside PyTensor.
+
 To read about different sparse formats, see
 http://www-users.cs.umn.edu/~saad/software/SPARSKIT/paper.ps
 
@@ -35,6 +68,8 @@ from pytensor.tensor.type import discrete_dtypes as tensor_discrete_dtypes
 
 sparse_formats = ["csc", "csr"]
 
+
+# TODO: This is not used here, if there's no point in keeping it here, move to tests.
 """
 Types of sparse matrices to use for testing.
 
@@ -97,6 +132,7 @@ def _is_dense(x):
         L{numpy.ndarray}).
 
     """
+    # TODO: Use scipy.sparse.issparse(x) to recognize both sparse matrices and arrays.
     if not isinstance(x, scipy.sparse.spmatrix | np.ndarray):
         raise NotImplementedError(
             "this function should only be called on "
@@ -107,11 +143,15 @@ def _is_dense(x):
     return isinstance(x, np.ndarray)
 
 
+# TODO: Also register scipy.sparse.sparray here. Keep the spmatrix registration
+# so existing calls to as_symbolic still produce a SparseConstant.
 @_as_symbolic.register(scipy.sparse.spmatrix)
 def as_symbolic_sparse(x, **kwargs):
     return as_sparse_variable(x, **kwargs)
 
 
+# TODO: Document that both SciPy sparse matrices and arrays are accepted
+# and that Ops work with sparse arrays internally.
 def as_sparse_variable(x, name=None, ndim=None, **kwargs):
     """
     Wrapper around SparseVariable constructor to construct
@@ -149,6 +189,7 @@ def as_sparse_variable(x, name=None, ndim=None, **kwargs):
             )
         return x
     try:
+        # TODO: Check with Ricardo if this is OK
         from pytensor.sparse.variable import constant
 
         return constant(x, name=name)
@@ -177,6 +218,8 @@ def sp_ones_like(x):
 
     """
     # TODO: don't restrict to CSM formats
+    # TODO: If it is a matrix, return a matrix, to maintain previous behavior.
+    #       If it is an array, return an array.
     data, indices, indptr, _shape = csm_properties(x)
     return CSM(format=x.format)(ptb.ones_like(data), indices, indptr, _shape)
 
@@ -198,6 +241,7 @@ def sp_zeros_like(x):
     """
 
     # TODO: don't restrict to CSM formats
+    # TODO: Same as sp_ones_like.
     _, _, indptr, _shape = csm_properties(x)
     return CSM(format=x.format)(
         data=np.array([], dtype=x.type.dtype),
@@ -207,6 +251,7 @@ def sp_zeros_like(x):
     )
 
 
+# TODO: Keep, but warn because array versions are preferred now.
 # for more dtypes, call SparseTensorType(format, dtype)
 def matrix(format, name=None, dtype=None, shape=None):
     if dtype is None:
@@ -215,18 +260,26 @@ def matrix(format, name=None, dtype=None, shape=None):
     return type(name)
 
 
+# TODO: Keep for backward compatibility and emit a FutureWarning
+# once per process recommending csc_array instead.
 def csc_matrix(name=None, dtype=None, shape=None):
     return matrix("csc", name=name, dtype=dtype, shape=shape)
 
 
+# TODO: Same as csc_matrix
 def csr_matrix(name=None, dtype=None, shape=None):
     return matrix("csr", name=name, dtype=dtype, shape=shape)
 
 
+# TODO: Same as csc_matrix
 def bsr_matrix(name=None, dtype=None):
     return matrix("bsr", name, dtype)
 
 
+# TODO: Keep these typed matrix constructors for backward compatibility.
+# On first use, share the once-per-process FutureWarning with csc_matrix and
+# recommend the corresponding array constructor with the same dtype.
+# Creating these type instances at import time should remain silent.
 csc_dmatrix = SparseTensorType(format="csc", dtype="float64")
 csr_dmatrix = SparseTensorType(format="csr", dtype="float64")
 bsr_dmatrix = SparseTensorType(format="bsr", dtype="float64")
@@ -245,6 +298,9 @@ continuous_dtypes = complex_dtypes + float_dtypes
 discrete_dtypes = int_dtypes + uint_dtypes
 
 
+# TODO: Do we need something different for arrays and matrices?
+#       Can we create CSAProperties and do CSMProperties = CSAProperties, perhaps with special
+#       attributes set?
 class CSMProperties(Op):
     """Create arrays containing all the properties of a given sparse matrix.
 
@@ -279,10 +335,13 @@ class CSMProperties(Op):
     view_map = {0: [0], 1: [0], 2: [0]}
 
     def __init__(self, kmap=None):
+        # TODO: Remove kmap entirely, it's been 17 years.
         if kmap is not None:
             raise Exception("Do not use kmap, it is removed")
 
     def make_node(self, csm):
+        # TODO: Add sentence about what this op does?
+        #       Update docstring in general.
         """
 
         The output vectors correspond to the tuple
@@ -299,10 +358,20 @@ class CSMProperties(Op):
         csm = as_sparse_variable(csm)
         assert csm.format in ("csr", "csc")
         data = vector(dtype=csm.type.dtype)
+
+        # TODO: Keep index_dtype out of SparseTensorType.__props__ so the same
+        # sparse input can accept int32 and int64 indices. Dense output vectors
+        # need a static dtype. Infer it for indices and indptr from a constant's
+        # buffers or the index inputs of a direct CSM constructor. Otherwise,
+        # including for shared variables, use int64. Always use int64 for shape.
+        # Both perform and Numba must return the dtypes declared here without
+        # changing the index buffers of the sparse input.
         return Apply(self, [csm], [data, ivector(), ivector(), ivector()])
 
     def perform(self, node, inputs, out):
         (csm,) = inputs
+        # TODO: Don't attempt to cast to int32.
+        # Use the types inferred in make_node.
         out[0][0] = np.asarray(csm.data)
         out[1][0] = np.asarray(csm.indices, dtype="int32")
         out[2][0] = np.asarray(csm.indptr, dtype="int32")
@@ -321,10 +390,13 @@ class CSMProperties(Op):
         if isinstance(g[0].type, DisconnectedType):
             return [csm.zeros_like()]
 
+        # TODO: Use csa_with_data(csm, g[0]) to preserve the input's sparse
+        # structure, rank and matrix or array type.
         _data, indices, indptr, _shape = csm_properties(csm)
         return [CSM(csm.format)(g[0], indices, indptr, _shape)]
 
 
+# TODO: Keep for backward compatibility with old code, but also create CSA equivalents?
 # don't make this a function or it breaks some optimizations below
 csm_properties = CSMProperties()
 
@@ -361,6 +433,7 @@ def csm_shape(csm):
     return csm_properties(csm)[3]
 
 
+# TODO: Create CSA, keep this one for backwarsd compat, warn following the established practice.
 class CSM(Op):
     """Construct a CSM matrix from constituent parts.
 
@@ -376,6 +449,7 @@ class CSM(Op):
         if format not in ("csr", "csc"):
             raise ValueError("format must be one of: 'csr', 'csc'", format)
         self.format = format
+        # TODO: Remove kmap, the change is ~17 years old.
         if kmap is not None:
             raise Exception("Do not use kmap, it is removed")
         # should view the other inputs too, but viewing multiple
@@ -383,6 +457,8 @@ class CSM(Op):
         self.view_map = {0: [0]}
 
     def make_node(self, data, indices, indptr, shape):
+        # TODO: Add docstring header?
+        # TODO: Adapt docstring, we're not using matrices anymore.
         """
 
         Parameters
@@ -403,6 +479,13 @@ class CSM(Op):
         """
         data = ptb.as_tensor_variable(data)
 
+        # TODO: Replace the forced int32 casts with the SciPy sparse array
+        # convention. Both CSM and CSA must ensure that indices and indptr
+        # are both int32 or both int64, even if the Ops remain separate.
+        # Preserve matching widths, promote mixed concrete inputs to int64
+        # and require matching dtypes for symbolic inputs. Use int64 indices
+        # when a known dimension exceeds the int32 range. Normalize shape
+        # to int64 independently of the index dtype.
         if not isinstance(indices, Variable):
             indices_ = np.asarray(indices)
             indices_32 = np.asarray(indices, dtype="int32")
@@ -432,6 +515,11 @@ class CSM(Op):
         if shape.type.ndim != 1 or shape.type.dtype not in discrete_dtypes:
             raise TypeError("n_rows must be integer type", shape, shape.type)
 
+        # TODO: Distinguish matrix and array outputs in the symbolic type.
+        # Keep (None, None) for unknown 2D shapes. For CSA, determine the
+        # rank at graph construction and use (None,) for CSR of unknown length.
+        # For CSR arrays, infer the rank from the static length of the shape
+        # vector. If that length is unknown, consider requiring an explicit ndim.
         static_shape = (None, None)
         if (
             shape.owner is not None
@@ -455,6 +543,7 @@ class CSM(Op):
         (data, indices, indptr, _shape) = inputs
         (out,) = outputs
 
+        # TODO: Keep CSM 2D. For CSA, allow 1D and 2D CSR, but only 2D CSC.
         if len(_shape) != 2:
             raise ValueError("Shape should be an array of length 2")
         if data.shape != indices.shape:
@@ -467,6 +556,12 @@ class CSM(Op):
                 + ")"
             )
             raise ValueError(errmsg)
+        # TODO: Build a sparse array first to avoid downcasting int64 indices
+        # in the matrix constructor. For CSR (likewise for CSC):
+        # parts = (data, indices.copy(), indptr.copy())
+        # array = scipy.sparse.csr_array(parts, shape=_shape, copy=False)
+        # CSA.perform: out[0] = array
+        # CSM.perform: out[0] = scipy.sparse.csr_matrix(array, copy=False)
         if self.format == "csc":
             out[0] = scipy.sparse.csc_matrix(
                 (data, indices.copy(), indptr.copy()), np.asarray(_shape), copy=False
@@ -496,15 +591,19 @@ class CSM(Op):
         ]
 
     def infer_shape(self, node, shapes):
-        # node.inputs[3] is of length as we only support sparse matrix.
+        # TODO: Use the output rank to read one dimension for 1D CSR arrays
+        # and two for matrices and 2D arrays.
         return [(node.inputs[3][0], node.inputs[3][1])]
 
 
+# TODO: Decide whether CSC and CSR should return arrays. If they do,
+# document the change in return type and the effect on * and **.
 CSC = CSM("csc")
 
 CSR = CSM("csr")
 
 
+# TODO: Share one gradient Op for both constructors and keep CSMGrad = CSAGrad.
 class CSMGrad(Op):
     """Compute the gradient of a CSM.
 
@@ -524,9 +623,12 @@ class CSMGrad(Op):
     gradient data vector.
     """
 
+    # TODO: Pass format from the constructor's pullback and add it to __props__
+    # so Numba can specialize on op.format (numba-csmgrad, 178de8d1f).
     __props__ = ()
 
     def __init__(self, kmap=None):
+        # TODO: Remove kmap entirely, it's too old!
         if kmap is not None:
             raise Exception("Do not use kmap, it is removed")
         # This class always allocate a new output.
@@ -537,6 +639,8 @@ class CSMGrad(Op):
     def make_node(
         self, x_data, x_indices, x_indptr, x_shape, g_data, g_indices, g_indptr, g_shape
     ):
+        # TODO: Use g_data.type.clone(shape=x_data.type.shape)() here and
+        # return [shapes[0]] in infer_shape. The gradient can have fewer entries.
         gout_data = g_data.type()
         return Apply(
             self,
@@ -565,6 +669,12 @@ class CSMGrad(Op):
             _g_shape,
         ) = inputs
         (g_out,) = outputs
+        # The pullback supplies well-formed compressed inputs.
+        # TODO: Replace the dense buffer and sp_dim inference with a dictionary
+        # per CSR row or CSC column. Sum duplicate gradient entries by index,
+        # then look up each x index in storage order, defaulting to zero.
+        # NOTE: If both index sequences are known to be sorted, we could
+        # later scan them with two pointers and skip the dictionary.
         if len(x_indptr) - 1 == x_shape[0]:
             sp_dim = x_shape[1]
         else:
@@ -589,6 +699,8 @@ class CSMGrad(Op):
         return [shapes[1]]
 
 
+# TODO: Use numba-csmgrad (118ac43a1, 6f4dbb8ed) as a reference for the C
+# rewrite and native Numba kernel. Use each operand's actual index width.
 csm_grad = CSMGrad
 
 
@@ -601,6 +713,8 @@ class Cast(Op):
     def make_node(self, x):
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
+        # TODO: Use x.type.clone(dtype=self.out_type) to preserve the static
+        # shape, rank and format when changing the data dtype.
         return Apply(
             self, [x], [SparseTensorType(dtype=self.out_type, format=x.format)()]
         )
@@ -609,6 +723,10 @@ class Cast(Op):
         (x,) = inputs
         (out,) = outputs
         assert _is_sparse(x)
+        # TODO: Consider defining the symbolic cast as
+        # csa_with_data(x, pt.cast(csa_data(x), dtype)). SciPy's astype can
+        # merge duplicate entries. Casting only the stored values preserves
+        # indices, indptr and the original order of all entries, including duplicates.
         out[0] = x.astype(self.out_type)
 
     def pullback(self, inputs, outputs, outputs_gradients):
@@ -637,6 +755,7 @@ class Cast(Op):
         return f"{self.__class__.__name__}({self.out_type})"
 
 
+# NOTE: See TODO in Cast Op
 bcast = Cast("int8")
 wcast = Cast("int16")
 icast = Cast("int32")
@@ -647,6 +766,7 @@ ccast = Cast("complex64")
 zcast = Cast("complex128")
 
 
+# NOTE: See TODO in Cast Op
 def cast(variable, dtype):
     """
     Cast sparse variable to the desired dtype.
@@ -714,6 +834,8 @@ class DenseFromSparse(Op):
     def perform(self, node, inputs, outputs):
         (x,) = inputs
         (out,) = outputs
+        # TODO: Accept both sparse matrices and arrays. Use arrays internally
+        # and preserve the input rank in the dense result.
         if _is_dense(x):
             warn(
                 "You just called DenseFromSparse on a dense matrix.",
@@ -726,6 +848,8 @@ class DenseFromSparse(Op):
     def pullback(self, inputs, outputs, gout):
         (x,) = inputs
         (gz,) = gout
+        # TODO: Preserve x's rank in both gradient paths. Support 1D CSR in
+        # sp_ones_like and multiplication, and keep gz 1D in SparseFromDense.
         if self.sparse_grad:
             left = sp_ones_like(x)
             right = gz
@@ -762,6 +886,8 @@ class SparseFromDense(Op):
         return f"{self.__class__.__name__}{{{self.format}}}"
 
     def __call__(self, x):
+        # TODO: Only return x unchanged if it already represents a sparse
+        # array in the requested format. Convert other sparse inputs.
         if isinstance(x.type, SparseTensorType):
             return x
 
@@ -777,6 +903,8 @@ class SparseFromDense(Op):
 
         """
         x = ptb.as_tensor_variable(x)
+        # TODO: Preserve x.type.shape. Keep vectors 1D for CSR, reject 1D CSC
+        # and keep 2D inputs 2D, including single rows and columns.
         if x.ndim > 2:
             raise TypeError(
                 "PyTensor does not have sparse tensor types with more "
@@ -796,12 +924,16 @@ class SparseFromDense(Op):
     def perform(self, node, inputs, outputs):
         (x,) = inputs
         (out,) = outputs
+        # TODO: Always construct a SciPy sparse array here.
+        # Handle requests for matrices at the public API boundary.
         out[0] = SparseTensorType.format_cls[self.format](x)
 
     def pullback(self, inputs, outputs, gout):
         (x,) = inputs
         (gz,) = gout
         gx = dense_from_sparse(gz)
+        # TODO: Consider using specify_shape(gx, x.type.shape) to preserve
+        # all known static dimensions, including broadcastable ones.
         gx = specify_broadcastable(
             gx, *(ax for (ax, b) in enumerate(x.type.broadcastable) if b)
         )
@@ -822,6 +954,7 @@ class GetItemList(Op):
     __props__ = ()
 
     def infer_shape(self, node, shapes):
+        # TODO: Use (shapes[1][0], *shapes[0][1:]) for 1D CSR and 2D CSR/CSC.
         return [(shapes[1][0], shapes[0][1])]
 
     def make_node(self, x, index):
@@ -838,11 +971,14 @@ class GetItemList(Op):
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
 
+        # TODO: Treat [] as an empty integer vector and validate rank and dtype
+        # explicitly. Route NumPy and symbolic integer vectors here from __getitem__.
         ind = ptb.as_tensor_variable(index)
         assert ind.ndim == 1
         assert ind.dtype in integer_dtypes
 
         # The number of rows is set by the index, not by `x`.
+        # TODO: Use (ind.type.shape[0], *x.type.shape[1:]) as in infer_shape.
         out_shape = (ind.type.shape[0], x.type.shape[1])
         return Apply(self, [x, ind], [x.type.clone(shape=out_shape)()])
 
@@ -851,6 +987,7 @@ class GetItemList(Op):
         x = inp[0]
         indices = inp[1]
         assert _is_sparse(x)
+        # TODO: Specialize the Numba kernel for 1D CSR using the static rank.
         out[0] = x[indices]
 
     def pullback(self, inputs, outputs, g_outputs):
@@ -882,6 +1019,7 @@ class GetItemListGrad(Op):
         assert ind.ndim == 1
         assert ind.dtype in integer_dtypes
 
+        # TODO: Remove the obsolete SciPy 0.13 check.
         scipy_ver = [int(n) for n in scipy.__version__.split(".")[:2]]
 
         if not scipy_ver >= [0, 13]:
@@ -895,6 +1033,11 @@ class GetItemListGrad(Op):
         indices = inp[1]
         gz = inp[2]
 
+        # TODO: Build the sparse array directly with x.shape, x.format and the
+        # declared output dtype. Support 1D CSR and 2D CSR/CSC.
+        # TODO: Sum contributions for repeated indices after normalizing negative
+        # indices. For x[[0, 0]], both gradients contribute to x[0]. Do the same
+        # in Numba without allocating dense buffers for the selected rows.
         if x.format in ["csr"]:
             y = scipy.sparse.csr_matrix((x.shape[0], x.shape[1]))
         else:
@@ -927,6 +1070,7 @@ class GetItem2Lists(Op):
 
         """
         x = as_sparse_variable(x)
+        # TODO: Require a 2D CSR or CSC input. Use GetItemList for 1D CSR.
         assert x.format in ("csr", "csc")
         ind1 = ptb.as_tensor_variable(ind1)
         ind2 = ptb.as_tensor_variable(ind2)
@@ -935,6 +1079,8 @@ class GetItem2Lists(Op):
         assert ind1.dtype in integer_dtypes
         assert ind2.dtype in integer_dtypes
 
+        # TODO: Use x.dtype for the dense vector. Infer its static length
+        # from the broadcasted index shapes when possible.
         return Apply(self, [x, ind1, ind2], [vector()])
 
     def perform(self, node, inp, outputs):
@@ -942,6 +1088,8 @@ class GetItem2Lists(Op):
         x = inp[0]
         ind1 = inp[1]
         ind2 = inp[2]
+        # TODO: SciPy can return a COO array for empty selections. Check
+        # issparse(result) and call result.toarray() before flattening it.
         # SciPy returns the corresponding elements as a `matrix`-type instance,
         # which isn't what we want, so we convert it into an `ndarray`
         out[0] = np.asarray(x[ind1, ind2]).flatten()
@@ -963,6 +1111,7 @@ class GetItem2ListsGrad(Op):
     __props__ = ()
 
     def infer_shape(self, node, shapes):
+        # TODO: Simplify to return [shapes[0]].
         return [(shapes[0])]
 
     def make_node(self, x, ind1, ind2, gz):
@@ -986,6 +1135,11 @@ class GetItem2ListsGrad(Op):
         ind2 = inp[2]
         gz = inp[3]
 
+        # TODO: Use the declared output dtype instead of SciPy's default float64.
+        # TODO: Sum gradients for repeated coordinates instead of overwriting them.
+        # Broadcast the indices, check bounds and normalize negative indices.
+        # Then let csr_array or csc_array sum duplicates during construction:
+        # constructor((gz, (rows, cols)), shape=x.shape, dtype=node.outputs[0].dtype)
         if x.format in ["csr"]:
             y = scipy.sparse.csr_matrix((x.shape[0], x.shape[1]))
         else:
@@ -1000,6 +1154,8 @@ class GetItem2ListsGrad(Op):
 get_item_2lists_grad = GetItem2ListsGrad()
 
 
+# TODO: Generalize GetItem2d to handle slices directly (consider GetItemSlice).
+# Update the docs and remove the blanket rejection of scalar indices.
 class GetItem2d(Op):
     """Implement a subtensor of sparse variable, returning a sparse matrix.
 
@@ -1035,6 +1191,11 @@ class GetItem2d(Op):
             Tuple of slice object.
 
         """
+        # TODO: Drop the SciPy 0.14 check and share one helper to normalize
+        # and validate start, stop and step, including symbolic scalars.
+        # TODO: Record which axes use scalar indices in __props__. Infer the
+        # output rank here. A scalar drops an array axis, a slice keeps it.
+        # Keep matrix rows and columns 2D. All 1D sparse outputs must be CSR.
         scipy_ver = [int(n) for n in scipy.__version__.split(".")[:2]]
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
@@ -1127,10 +1288,20 @@ class GetItem2d(Op):
         return Apply(self, input_op, [x.type.clone(shape=tuple(out_shape))()])
 
     def perform(self, node, inputs, outputs):
+        # TODO: Slice 1D CSR directly with v[start:stop:step]. For x[i, s]
+        # or x[s, j], select a single row or column, keeping both axes until
+        # the bounds check succeeds. For array results, orient it as a CSR row
+        # and reuse its data, indices and indptr with shape (n,) and copy=False.
+        # Keep this local to perform to avoid a rank-changing Op or COO output.
         (x, start1, stop1, step1, start2, stop2, step2) = inputs
         (out,) = outputs
         assert _is_sparse(x)
         out[0] = x[start1:stop1:step1, start2:stop2:step2]
+
+    # TODO: Adapt indexed_result_shape to the same axis rules as make_node.
+    # Keep slice_static_length for static dimensions and re-enable test_getitem_2d.
+    # TODO: In pullback, restore scalar-indexed coordinates and map sliced
+    # coordinates via start + index * step. Return x's rank, shape and format.
 
 
 get_item_2d = GetItem2d()
@@ -1166,6 +1337,10 @@ class GetItemScalar(Op):
         """
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
+        # TODO: Only change the index count check to len(index) == x.ndim
+        # for v[i] and x[i, j]. Keep the current index handling below.
+        # Calling as_tensor_variable on every index can add a TensorFromScalar
+        # node for ScalarVariable inputs.
         assert len(index) == 2
 
         input_op = [x]
@@ -1188,10 +1363,17 @@ class GetItemScalar(Op):
         return Apply(self, input_op, [scalar(dtype=x.dtype)])
 
     def perform(self, node, inputs, outputs):
+        # TODO: Unpack x, *indices for both v[i] and x[i, j]. Sum all stored
+        # entries at the selected coordinate, returning zero if absent.
+        # SciPy 1.18.1 can return only the first duplicate for 1D CSR.
         (x, ind1, ind2) = inputs
         (out,) = outputs
         assert _is_sparse(x)
         out[0] = np.asarray(x[ind1, ind2], x.dtype)
+
+    # TODO: Implement pullback for both ranks. Place the incoming scalar at
+    # the normalized coordinate in a sparse gradient with x's shape and format.
+    # Leave index gradients undefined.
 
 
 get_item_scalar = GetItemScalar()
@@ -1217,6 +1399,9 @@ class Transpose(Op):
     def __str__(self):
         return "Sparse" + self.__class__.__name__
 
+    # TODO: In __call__, return the input variable unchanged for 1D CSR,
+    # matching SciPy. Only build a Transpose node for 2D inputs so backends
+    # never need to lower a vector transpose.
     def make_node(self, x):
         """
 
@@ -1228,6 +1413,8 @@ class Transpose(Op):
         """
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
+        # TODO: Preserve static dimensions when swapping CSR and CSC.
+        # Use x.type.clone(format=self.format_map[x.format], shape=x.type.shape[::-1]).
         return Apply(
             self,
             [x],
@@ -1274,6 +1461,8 @@ class ColScaleCSC(Op):
     __props__ = ()
 
     def make_node(self, x, s):
+        # TODO: Require 2D CSC and a dense vector s. Check its length against
+        # x.shape[1] when known statically and at runtime otherwise.
         if x.format != "csc":
             raise ValueError("x was not a csc matrix")
         return Apply(self, [x, s], [x.type()])
@@ -1285,6 +1474,10 @@ class ColScaleCSC(Op):
         assert x.format == "csc"
         assert s.shape == (N,)
 
+        # TODO: Copy and scale only x.data. Reuse x.indices and x.indptr
+        # with csc_array(..., copy=False) and declare view_map = {0: [0]}.
+        # Benchmark intermediate and final outputs separately: DeepCopyOp
+        # may copy the scaled data again when returning the result.
         y = x.copy()
 
         for j in range(0, N):
@@ -1321,6 +1514,8 @@ class RowScaleCSC(Op):
     __props__ = ()
 
     def make_node(self, x, s):
+        # TODO: Require 2D CSC as in perform. Validate that s is a dense vector
+        # of length x.shape[0], checking static lengths when available.
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
         return Apply(self, [x, s], [x.type()])
@@ -1337,10 +1532,15 @@ class RowScaleCSC(Op):
 
         y_data = x.data.copy()
 
+        # TODO: Benchmark y_data *= s[x.indices] against these Python loops.
+        # The vectorized version allocates a temporary of length nnz.
         for j in range(0, N):
             for i_idx in range(indptr[j], indptr[j + 1]):
                 y_data[i_idx] *= s[indices[i_idx]]
 
+        # TODO: Use csc_array internally. csc_matrix can narrow int64 indices
+        # and returns a matrix even for array inputs. Preserve the requested
+        # output family and keep view_map when sharing indices and indptr.
         z[0] = scipy.sparse.csc_matrix((y_data, indices, indptr), (M, N))
 
     def pullback(self, inputs, outputs, gout):
@@ -1408,6 +1608,9 @@ def row_scale(x, s):
     The grad implemented is structured.
 
     """
+    # TODO: For CSC, call RowScaleCSC()(x, s) directly. Going through col_scale
+    # adds four transposes that survive optimization. For CSR, keep
+    # ColScaleCSC()(x.T, s).T.
     return col_scale(x.T, s).T
 
 
@@ -1434,12 +1637,17 @@ class Diag(Op):
         """
         x = as_sparse_variable(x)
         assert x.format in ("csr", "csc")
+        # TODO: Require 2D CSR/CSC and reject known rectangular shapes here.
+        # Since the input must be square, use either known dimension for the
+        # output length. Keep the runtime check when a dimension is unknown.
         return Apply(self, [x], [tensor(dtype=x.dtype, shape=(None,))])
 
     def perform(self, node, inputs, outputs):
         (x,) = inputs
         (z,) = outputs
         N, M = x.shape
+        # TODO: Update the docs and error message to cover square CSR/CSC
+        # matrices and arrays. Both return a dense vector from x.diagonal().
         if N != M:
             raise ValueError("Diag only apply on square matrix")
         z[0] = x.diagonal()
@@ -1458,6 +1666,9 @@ diag = Diag()
 
 def square_diagonal(diag):
     """Produce a square sparse (csc) matrix with a diagonal given by a dense vector."""
+    # TODO: Add format="csc" for backward compatibility and pass format=x.format
+    # from Diag.pullback. Build the diagonal directly with CSA(format) since
+    # CSR and CSC use identical data, indices and indptr for a diagonal.
     n = diag.shape[0]
     data = ptb.as_tensor_variable(diag)
     indices = ptb.arange(n, dtype=np.int32)
@@ -1548,6 +1759,11 @@ def clean(x):
     The grad implemented is regular, i.e. not structured.
 
     """
+    # TODO: Decide whether clean should also sum duplicates before removing
+    # zeros. Currently it keeps duplicates even when they cancel out.
+    # TODO: Avoid copying the sparse input twice. Consider defining
+    # ensure_sorted_indices_inplace = EnsureSortedIndices(inplace=True)
+    # and using a rewrite when it is safe to mutate the result of remove0.
     return ensure_sorted_indices(remove0(x))
 
 
@@ -1555,6 +1771,9 @@ class Stack(Op):
     __props__ = ("format", "dtype")
 
     def __init__(self, format=None, dtype=None):
+        # Should we keep CSC as the default for sparse arrays or infer the
+        # format from the blocks? SciPy treats 1D CSR blocks as rows in both
+        # hstack and vstack, so CSC is valid for either result.
         if format is None:
             self.format = "csc"
         else:
