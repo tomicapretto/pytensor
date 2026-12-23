@@ -1121,6 +1121,10 @@ class TestRemove0(utt.InferShapeTester):
                     )
                 # checking
                 # makes sense to change its name
+                # TODO: Copy mat and eliminate zeros on the copy before f(mat)
+                # can mutate the input. Compare data, indices and indptr with
+                # the copy and assert that no explicit zeros remain. Include
+                # 1D CSR and duplicates that cancel but must stay stored.
                 target = mat
                 result = f(mat)
                 mat.eliminate_zeros()

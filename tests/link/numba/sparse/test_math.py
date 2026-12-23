@@ -165,6 +165,8 @@ def test_structured_dot_grad(x_format, y_format, x_shape, y_shape):
 @pytest.mark.parametrize("format", ["csr", "csc"])
 @pytest.mark.parametrize("axis", [None, 0, 1])
 def test_sparse_sum(format, axis):
+    # TODO: Check integer overflow on both axes with a 2x2 int8 input filled
+    # with 100. Expect [200, 200] in SciPy's promoted dtype for CSR and CSC.
     x = ps.matrix(format=format, name="x", shape=(7, 5))
     z = ps.sp_sum(x, axis=axis)
     x_test = scipy.sparse.random(7, 5, density=0.4, format=format)

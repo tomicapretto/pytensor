@@ -1209,6 +1209,8 @@ def test_useless_conj():
 
 
 class TestSpSum(utt.InferShapeTester):
+    # TODO: Cover 1D CSR and rectangular, empty and singleton 2D blocks,
+    # negative and invalid axes, static shapes and integer promotion.
     possible_axis = [None, 0, 1]
 
     def setup_method(self):
@@ -1232,6 +1234,9 @@ class TestSpSum(utt.InferShapeTester):
                 else:
                     assert z.type.broadcastable == (False,)
 
+                # TODO: Compile z to exercise both interfaces. Compare against
+                # data[0].toarray().sum(axis=axis) and check shape and dtype
+                # explicitly. ravel() hides scalar versus vector mismatches.
                 f = pytensor.function(variable, self.op(variable[0], axis=axis))
                 tested = f(*data)
                 expected = data[0].todense().sum(axis).ravel()
@@ -1246,6 +1251,8 @@ class TestSpSum(utt.InferShapeTester):
                 )
 
     def test_grad(self):
+        # TODO: Check config.floatX zeros for discrete inputs. In both gradient
+        # paths verify rank, static shape, format and matrix or array type.
         for format in sparse_formats:
             for axis in self.possible_axis:
                 for struct in [True, False]:
@@ -1257,6 +1264,12 @@ class TestSpSum(utt.InferShapeTester):
                     )
 
 
+# TODO: Test structured operations on sparse matrices and arrays, including
+# 1D CSR. Dense masks miss explicit zeros and collapse duplicate entries.
+# Compare transformed data and unchanged indices and indptr in storage order,
+# including unsorted inputs. Check family, format, rank and buffer dtypes.
+# TODO: Check that sin(structured_exp(x)) needs only one CSAWithData after
+# optimization and that its indices and indptr do not alias the input's.
 def structure_function(f, index=0):
     def structured_function(*args):
         pattern = args[index]

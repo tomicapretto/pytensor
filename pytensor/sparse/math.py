@@ -19,6 +19,11 @@ from pytensor.tensor.shape import specify_broadcastable
 from pytensor.tensor.type import TensorType, Variable, complex_dtypes, tensor
 
 
+# TODO: Support 1D CSR arrays and 2D CSR/CSC matrices and arrays. Preserve
+# the input family, format, rank and static shape.
+# TODO: Update the decorated functions' docstrings too. Transform each stored
+# entry independently, including explicit zeros and duplicates. Leave
+# implicit zeros untouched.
 def structured_elemwise(tensor_op):
     """
     A decorator to create structured element-wise operations on sparse matrices.
@@ -32,7 +37,15 @@ def structured_elemwise(tensor_op):
             x = psb.as_sparse_variable(args[0])
             assert x.format in ("csr", "csc")
 
+            # TODO: Consider ptb.as_tensor_variable(arg, ndim=0) to avoid
+            # ScalarFromTensor -> TensorFromScalar for symbolic tensor scalars.
+            # Check that non-scalar arguments are still rejected.
             xs = [ps.as_scalar(arg) for arg in args[1:]]
+            # TODO: Use CSAData and CSAWithData for both matrices and arrays.
+            # Preserve index width and storage order. Infer the output dtype
+            # from the transformed data.
+            # data = psb.csa_data(x)
+            # return psb.csa_with_data(x, tensor_op(data, *xs))
             data, ind, ptr, _shape = psb.csm_properties(x)
             data = tensor_op(data, *xs)
 
@@ -272,6 +285,8 @@ class SpSum(Op):
         super().__init__()
         self.axis = axis
         self.structured = sparse_grad
+        # TODO: Allow negative axes. Validate and normalize against x.ndim
+        # once the input is known, without mutating self.axis.
         if self.axis not in (None, 0, 1):
             raise ValueError("Illegal value for self.axis.")
 
@@ -281,17 +296,24 @@ class SpSum(Op):
 
         # TODO: For 1D CSR, axis=0 reduces to a scalar just like axis=None.
         # Reject axis=1 and keep perform and infer_shape consistent with shape ().
+        # TODO: For 2D axis reductions, use (x.type.shape[1 - axis],) with
+        # the normalized axis to preserve static and broadcastable dimensions.
         if self.axis is not None:
             out_shape = (None,)
         else:
             out_shape = ()
 
+        # TODO: Match SciPy's sum dtype promotion. Small signed and unsigned
+        # integers promote to the corresponding platform integer width.
         z = TensorType(dtype=x.dtype, shape=out_shape)()
         return Apply(self, [x], [z])
 
     def perform(self, node, inputs, outputs):
         (x,) = inputs
         (z,) = outputs
+        # TODO: Pass the declared dtype to sum for both matrices and arrays.
+        # Flatten 2D matrix reductions to vectors, but keep scalar results
+        # zero-dimensional, including 1D CSR summed along axis=0.
         if self.axis is None:
             z[0] = np.asarray(x.sum())
         else:
@@ -301,11 +323,16 @@ class SpSum(Op):
         (x,) = inputs
         (gz,) = gout
         if x.dtype not in psb.continuous_dtypes:
+            # TODO: SparseVariable.zeros_like rejects dtype. Forward it to
+            # sp_zeros_like so discrete inputs get sparse config.floatX zeros.
             return [x.zeros_like(dtype=config.floatX)]
         # TODO: For 1D CSR with axis=0, use the axis=None path in both
         # pullbacks. The structured gradient is gz * sp_ones_like(x) with
         # scalar gz. Row and column scaling only apply to 2D inputs.
         if self.structured:
+            # TODO: For scalar gz, use csa_with_data(x, alloc(gz, csa_data(x).shape[0])).
+            # For CSR axis=0 or CSC axis=1, gather gz by indices. For the other
+            # axis, repeat gz by diff(indptr). Benchmark against scaling sparse ones.
             if self.axis is None:
                 r = gz * psb.sp_ones_like(x)
             elif self.axis == 0:
@@ -315,6 +342,10 @@ class SpSum(Op):
             else:
                 raise ValueError("Illegal value for self.axis.")
         else:
+            # TODO: Broadcast gz directly to x.shape, inserting the reduced
+            # axis for vector gz. Avoid dense_from_sparse(x) and ones_like.
+            # Preserve x's rank, static shape, format and matrix or array type
+            # when converting the potentially dense gradient back to sparse.
             o_format = x.format
             x = psb.dense_from_sparse(x)
             if psb._is_sparse_variable(gz):
@@ -332,7 +363,15 @@ class SpSum(Op):
             r = psb.SparseFromDense(o_format)(r)
         return [r]
 
+    # TODO: Implement pushforward for use_op_pushforward=True. With
+    # sparse_grad=False, the double pullback densifies the sparse tangent
+    # before summing, even in FAST_RUN. Sum it directly along the same axis
+    # and propagate disconnected tangents. For sparse_grad=True, match the
+    # pullback by ignoring tangent entries outside x's stored pattern.
+
     def infer_shape(self, node, shapes):
+        # TODO: Return [()] for scalar outputs. Otherwise use the normalized
+        # axis to return [(shapes[0][1 - axis],)].
         r = None
         if self.axis is None:
             r = [()]
@@ -346,6 +385,9 @@ class SpSum(Op):
         return f"{self.__class__.__name__}{{axis={self.axis}}}"
 
 
+# TODO: Document matrix and array inputs, valid axes by rank, and dense
+# scalar or vector results. Explain that regular gradients can store every
+# coordinate while structured gradients follow the input's stored entries.
 def sp_sum(x, axis=None, sparse_grad=False):
     """
     Calculate the sum of a sparse matrix along the specified axis.
@@ -381,6 +423,8 @@ def sp_sum(x, axis=None, sparse_grad=False):
     return SpSum(axis, sparse_grad)(x)
 
 
+# TODO: Follow SciPy for 1D CSR and 2D CSR/CSC. The left operand determines
+# the output format and family, even when mixing sparse matrices and arrays.
 class AddSparseSparse(Op):
     # add(sparse, sparse).
     # see the doc of add() for more detail.
@@ -390,6 +434,9 @@ class AddSparseSparse(Op):
         x, y = map(psb.as_sparse_variable, [x, y])
         assert x.format in ("csr", "csc")
         assert y.format in ("csr", "csc")
+        # TODO: Require equal ranks and reject conflicting static dimensions
+        # without broadcasting. Merge known dimensions from both inputs and
+        # use x.type.clone(dtype=out_dtype, shape=out_shape).
         out_dtype = ps.upcast(x.type.dtype, y.type.dtype)
         return Apply(
             self,
@@ -409,7 +456,14 @@ class AddSparseSparse(Op):
         (gz,) = gout
         assert psb._is_sparse_variable(x) and psb._is_sparse_variable(y)
         assert psb._is_sparse_variable(gz)
+        # TODO: Check whether downstream pullbacks require gz in each input's
+        # format or family before adding conversions for mixed inputs.
+        # TODO: Check discrete gradients against dense addition. Distinguish
+        # mixed inputs promoted to floating point from integer-only outputs.
         return gz, gz
+
+    # TODO: Implement pushforward by adding the tangents. Reuse a lone
+    # connected tangent when its type matches the expected output.
 
     def infer_shape(self, node, shapes):
         return [shapes[0]]
@@ -447,6 +501,9 @@ class AddSparseSparseData(Op):
         x, y = map(psb.as_sparse_variable, [x, y])
         assert x.format in ("csr", "csc")
         assert y.format in ("csr", "csc")
+        # TODO: Require two matrices or two arrays with matching formats,
+        # ranks and data dtypes. Merge static shapes as in AddSparseSparse.
+        # Raise descriptive TypeError or ValueError for incompatible inputs.
         if x.type.dtype != y.type.dtype:
             raise NotImplementedError()
         if x.type.format != y.type.format:
@@ -462,12 +519,23 @@ class AddSparseSparseData(Op):
         (out,) = outputs
         assert psb._is_sparse(x) and psb._is_sparse(y)
         assert x.shape == y.shape
+        # TODO: Document that indices and indptr must match in storage order,
+        # including explicit zeros. Equal shape and nnz do not guarantee this.
+        # Consider checking the full pattern in DebugMode.
         assert x.data.shape == y.data.shape
+        # TODO: Consider csa_with_data(x, csa_data(x) + csa_data(y)) to fuse
+        # elementwise operations. Keep shape and length checks to prevent
+        # broadcasting and preserve stored zeros when values cancel.
         out[0] = x.copy()
         out[0].data += y.data
 
     def pullback(self, inputs, outputs, gout):
         (gz,) = gout
+        # TODO: Check the shared dtype once. Return sparse config.floatX
+        # zeros for discrete inputs. PyTensor rejects None.
+        # TODO: Returning gz directly can violate the documented structured
+        # gradient. Gather gz at the shared stored coordinates when its
+        # pattern differs, preserving the input structure for both gradients.
         is_continuous = [(i.dtype in psb.continuous_dtypes) for i in inputs]
         derivative = {True: gz, False: None}
         return [derivative[b] for b in is_continuous]
@@ -581,6 +649,8 @@ class StructuredAddSparseDenseVector(Op):
 structured_add_s_v = StructuredAddSparseDenseVector()
 
 
+# TODO: Document sparse arrays and matrices, the left operand rule for
+# sparse addition and the dense result for mixed sparse/dense inputs.
 def add(x, y):
     """
     Add two matrices, at least one of which is sparse.
@@ -609,6 +679,8 @@ def add(x, y):
 
     """
 
+    # TODO: Use scipy_sparse.issparse for both operands. Sparse arrays lack
+    # getnnz. Preserve operand order when converting to symbolic variables.
     if hasattr(x, "getnnz"):
         x = psb.as_sparse_variable(x)
     if hasattr(y, "getnnz"):

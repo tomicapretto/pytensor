@@ -722,6 +722,9 @@ def numba_funcify_StructuredDotGrad(op, node, **kwargs):
 
 @register_funcify_and_cache_key(AddSparseSparse)
 def numba_funcify_AddSparseSparse(op, node, **kwargs):
+    # TODO: Handle 1D CSR as one compressed segment. Use x.shape[-1] for
+    # the CSR minor dimension in the general kernel. Preserve the left
+    # operand's format and family and account for specialization in the cache key.
     # NOTE: There are promotions to uint64 in a few places.
     # The reason is numba promotes uint32 + uint32 to uint64,
     # while uint64 + uint64 is just as fast.
@@ -1137,6 +1140,9 @@ def numba_funcify_AddSparseDense(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(AddSparseSparseData)
 def numba_funcify_AddSparseSparseData(op, node, **kwargs):
+    # TODO: Support 1D CSR and preserve the shared input family. Keep copying
+    # indices and indptr. Revisit this kernel if CSAData and CSAWithData
+    # replace the dedicated Op.
     if node.outputs[0].type.format == "csr":
         constructor = sp.csr_matrix
     else:

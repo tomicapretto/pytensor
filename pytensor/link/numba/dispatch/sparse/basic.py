@@ -181,6 +181,10 @@ def numba_funcify_SparseFromDense(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(HStack)
 def numba_funcify_HStack(op, node, **kwargs):
+    # TODO: Use node.outputs[0].type.format and treat 1D CSR as one row.
+    # Stack CSR blocks directly for CSR output to avoid the round trip
+    # through CSC. For vectors, concatenate data and offset column indices.
+    # Choose the index width from the inputs, output dimensions and total nnz.
     output_format = op.format
     out_dtype = np.dtype(op.dtype)
 
@@ -244,6 +248,9 @@ def numba_funcify_HStack(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(VStack)
 def numba_funcify_VStack(op, node, **kwargs):
+    # TODO: Use node.outputs[0].type.format. Append each 1D CSR block as
+    # one row of width block.shape[-1]. Avoid the CSR round trip for CSC
+    # blocks with CSC output. Choose the index width as in HStack.
     output_format = op.format
     out_dtype = np.dtype(op.dtype)
 

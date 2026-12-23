@@ -27,6 +27,13 @@ _is_sparse_variable = sparse._is_sparse_variable
 _is_dense = sparse._is_dense
 
 
+# TODO: For both matrices and arrays, eliminate intermediate sparse objects
+# so consecutive structured elementwise operations can fuse:
+# csa_data(csa_with_data(x, data)) -> data
+# csa_with_data(csa_with_data(x, data1), data2) -> csa_with_data(x, data2)
+# Only drop a constructor when its data length is known to match x.nnz.
+
+
 @register_specialize
 @node_rewriter([sparse.csm_properties])
 def local_csm_properties_csm(fgraph, node):

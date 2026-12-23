@@ -16,8 +16,24 @@ Prefer extending existing Ops for new ranks. Determine the output type in
 Share local helpers where useful. Avoid extra graph nodes just to reshape
 a sparse array or extract and rebuild its components.
 
+TODO: Review the following proposal before adopting it across the sparse module.
+
+Assume canonical CSR/CSC inputs with sorted indices within each compressed
+segment and no duplicate coordinates. Explicit zeros are allowed.
+
+Ops should preserve canonical form for canonical inputs. Ops that generate
+repeated coordinates, including indexing gradients, should accumulate their
+contributions before returning the result.
+
+Avoid defensive canonicalization in individual Ops. Document the input
+requirements and consider checking ``has_canonical_format`` in DebugMode.
+
 TODO: Add ``CSAData`` and ``CSAWithData`` to simplify graphs that read or
 replace stored values without extracting indices, pointers and shape.
+Keep CSM's aliasing guarantees in ``CSAWithData(x, data)``. Copy
+``x.indices`` and ``x.indptr`` and allow sharing only with the replacement
+``data`` via ``view_map = {0: [1]}``. Use rewrites to avoid intermediate
+copies when chaining structured operations.
 
 .. code-block:: python
 
@@ -242,6 +258,9 @@ def sp_zeros_like(x):
 
     # TODO: don't restrict to CSM formats
     # TODO: Same as sp_ones_like.
+    # TODO: Accept dtype=None here and in SparseVariable.zeros_like, as in
+    # TensorVariable.zeros_like. Allocate the empty data buffer in the requested
+    # dtype (default x.dtype) so SpSum.pullback needs no separate cast.
     _, _, indptr, _shape = csm_properties(x)
     return CSM(format=x.format)(
         data=np.array([], dtype=x.type.dtype),
@@ -1767,13 +1786,17 @@ def clean(x):
     return ensure_sorted_indices(remove0(x))
 
 
+# TODO: In make_node for both hstack and vstack, follow SciPy's rule
+# regardless of format. Return a sparse array if any symbolic block is
+# a sparse array, and a sparse matrix only if all blocks are matrices.
+# Honor an explicit format. For format=None, keep CSC for matrix outputs.
+# For array outputs, preserve CSR or CSC when all blocks
+# share that format, including 1D CSR blocks, which SciPy treats as rows.
+# For mixed CSR/CSC blocks, use CSC for hstack and CSR for vstack.
 class Stack(Op):
     __props__ = ("format", "dtype")
 
     def __init__(self, format=None, dtype=None):
-        # Should we keep CSC as the default for sparse arrays or infer the
-        # format from the blocks? SciPy treats 1D CSR blocks as rows in both
-        # hstack and vstack, so CSC is valid for either result.
         if format is None:
             self.format = "csc"
         else:
@@ -1796,6 +1819,9 @@ class HStack(Stack):
         for x in input_blocks:
             assert x.format in ("csr", "csc")
 
+        # TODO: Count 1D CSR blocks as one row when checking compatibility.
+        # Keep any known row count and sum x.type.shape[-1] when all widths
+        # are known. The output is 2D even for a single vector.
         # Known rows numbers must be the same for all matrices.
         static_n_rows = {
             x.type.shape[0] for x in input_blocks if x.type.shape[0] is not None
@@ -1816,7 +1842,13 @@ class HStack(Stack):
         (out,) = outputs
         for b in block:
             assert _is_sparse(b)
+        # TODO: Can we still rely on scipy.sparse.hstack?
+        # If yes, leave as is.
+        # TODO: Pass node.outputs[0].type.format once make_node infers it.
         out[0] = scipy.sparse.hstack(block, format=self.format, dtype=self.dtype)
+
+        # TODO: The commnet is about something very old in scipy, remove the comment and the
+        # code unless it's needed.
         # Some version of scipy (at least 0.14.0.dev-c4314b0)
         # Do not cast to the wanted dtype.
         if out[0].dtype != self.dtype:
@@ -1828,29 +1860,45 @@ class HStack(Stack):
             (inputs[i].dtype in tensor_continuous_dtypes) for i in range(len(inputs))
         ]
 
+        # TODO: The following is not really needed. We should measure cost anyway.
+        # But, we could do operations at the sparse matrix level, not densifying anything.
+        # Don't use small matrices for the benchmark. If it's small there's no point in using
+        # sparse in the first place.
+        # TODO: Consider a SparseSplit Op to split sparse gz by columns
+        # without densifying it. Benchmark it against one slice per block.
         if _is_sparse_variable(gz):
             gz = dense_from_sparse(gz)
 
+        # TODO: x.shape[1] assumes 2D. We have to also support 1D.
+        # Use x.shape[-1] for each width. Take the first row of the split
+        # only for 1D inputs. Keep single-row 2D inputs 2D.
         split = Split(len(inputs), 1)(gz, ptb.stack([x.shape[1] for x in inputs]))
         if not isinstance(split, list):
             split = [split]
 
+        # TODO: Use each input's format for its gradient instead of self.format.
+        # Preserve whether the input is a sparse array or a sparse matrix.
         derivative = [SparseFromDense(self.format)(s) for s in split]
 
         def choose(continuous, derivative):
             if continuous:
                 return derivative
             else:
+                # TODO: Return a sparse zero gradient with dtype config.floatX
+                # for discrete inputs. PyTensor rejects None even when only
+                # the gradient of a continuous input is requested.
                 return None
 
         return [choose(c, d) for c, d in zip(is_continuous, derivative, strict=True)]
 
     def infer_shape(self, node, ins_shapes):
+        # TODO: Sum shape[-1] and use one row for a 1D first block.
         d = sum(shape[1] for shape in ins_shapes)
         return [(ins_shapes[0][0], d)]
 
 
 def hstack(blocks, format=None, dtype=None):
+    # TODO: Update docstring
     """
     Stack sparse matrices horizontally (column wise).
 
@@ -1893,6 +1941,9 @@ class VStack(Stack):
         for x in input_blocks:
             assert x.format in ("csr", "csc")
 
+        # TODO: Check x.type.shape[-1] for both ranks. Keep any known column
+        # count and sum the row counts when known, counting each 1D CSR
+        # block as one row. The output is 2D even for a single vector.
         # Known column numbers must be the same for all matrices.
         static_n_cols = {
             x.type.shape[1] for x in input_blocks if x.type.shape[1] is not None
@@ -1913,6 +1964,8 @@ class VStack(Stack):
         (out,) = outputs
         for b in block:
             assert _is_sparse(b)
+        # TODO: Pass node.outputs[0].type.format once make_node infers it.
+        # As in HStack, check whether we can drop the SciPy 0.14 dtype workaround.
         out[0] = scipy.sparse.vstack(block, format=self.format, dtype=self.dtype)
         # Some version of scipy (at least 0.14.0.dev-c4314b0)
         # Do not cast to the wanted dtype.
@@ -1925,29 +1978,39 @@ class VStack(Stack):
             (inputs[i].dtype in tensor_continuous_dtypes) for i in range(len(inputs))
         ]
 
+        # TODO: Benchmark SparseSplit along rows against slicing each block
+        # directly, avoiding densification of sparse gz as in HStack.
         if _is_sparse_variable(gz):
             gz = dense_from_sparse(gz)
 
+        # TODO: Split by 1 if x.ndim == 1 else x.shape[0]. Take the first
+        # row of each vector's split and keep single-row 2D inputs 2D.
         split = Split(len(inputs), 0)(gz, ptb.stack([x.shape[0] for x in inputs]))
         if not isinstance(split, list):
             split = [split]
 
+        # TODO: Preserve each input's format and matrix or array type.
         derivative = [SparseFromDense(self.format)(s) for s in split]
 
         def choose(continuous, derivative):
             if continuous:
                 return derivative
             else:
+                # TODO: Return a sparse zero gradient with dtype config.floatX
+                # for discrete inputs, as proposed in HStack.pullback.
                 return None
 
         return [choose(c, d) for c, d in zip(is_continuous, derivative, strict=True)]
 
     def infer_shape(self, node, ins_shapes):
+        # TODO: Count each vector as one row and use ins_shapes[0][-1]
+        # for the common column count.
         d = sum(shape[0] for shape in ins_shapes)
         return [(d, ins_shapes[0][1])]
 
 
 def vstack(blocks, format=None, dtype=None):
+    # TODO: Document 1D blocks as rows and the output rules in Stack.
     """
     Stack sparse matrices vertically (row wise).
 
@@ -2038,6 +2101,10 @@ class Remove0(Op):
 remove0 = Remove0()
 
 
+# TODO: Do we still need this Op? Its only internal consumer was
+# AdvancedSubtensor1.pullback with sparse_grad=True, removed in
+# 6ce8d522b along with pytensor.sparse.sparse_grad.
+# Consider deprecating it before migrating it to sparse arrays.
 class ConstructSparseFromList(Op):
     """Constructs a sparse matrix out of a list of 2-D matrix rows.
 
@@ -2074,6 +2141,8 @@ class ConstructSparseFromList(Op):
             It specifies where in the output to put the corresponding rows.
 
         """
+        # TODO: Use += in the pseudocode. Repeated row indices produce
+        # duplicate entries whose contributions add up.
         x_ = ptb.as_tensor_variable(x)
         values_ = ptb.as_tensor_variable(values)
         ilist_ = ptb.as_tensor_variable(ilist)
@@ -2095,13 +2164,19 @@ class ConstructSparseFromList(Op):
         # If we keep in the graph the x variable as input of the Apply node,
         # this can rise the memory usage. That is why the Apply node
         # take `x_.shape` as input and not `x`.
+        # TODO: Declare values_.dtype to match perform and preserve x_.type.shape.
         return Apply(self, [x_.shape, values_, ilist_], [csc_matrix(dtype=x.dtype)])
 
     def perform(self, node, inp, out_):
         out_shape, values, ilist = inp
         (out,) = out_
         rows, cols = values.shape
+        # TODO: Validate the row count, output width and index bounds before
+        # constructing CSC. Normalize negative row indices as in advanced indexing.
         assert rows == len(ilist)
+        # TODO: Replace as_strided(...).flatten() with np.tile(ilist, cols).
+        # Choose a common int32 or int64 dtype for indices and indptr and
+        # construct a csc_array internally.
         indptr = np.arange(cols + 1) * rows
         indices = as_strided(
             ilist, strides=(0, ilist.strides[0]), shape=(cols, ilist.shape[0])
@@ -2116,11 +2191,15 @@ class ConstructSparseFromList(Op):
         return [[x[0], x[1]]]
 
     def pushforward(self, inputs, outputs, eval_points):
+        # TODO: Only the values tangent matters. Scatter it using the original
+        # shape and ilist even when the shape tangent is disconnected.
+        # make_node expects a matrix, not the shape vector stored in inputs[0].
         if any(isinstance(t.type, DisconnectedType) for t in eval_points[:2]):
             return [disconnected_type()]
         return self.make_node(eval_points[0], eval_points[1], *inputs[2:]).outputs
 
     def connection_pattern(self, node):
+        # TODO: Use [[False], [True], [False]]. The first input is a shape.
         rval = [[True], [True], [False]]
         return rval
 
@@ -2129,6 +2208,11 @@ class ConstructSparseFromList(Op):
         _x, _y = inputs[:2]
         idx_list = inputs[2:]
 
+        # TODO: Return disconnected gradients for shape and ilist. Gather
+        # g_output rows into a dense gradient for values. Test repeated indices
+        # in FAST_COMPILE: advanced_subtensor can return a sparse result for
+        # a declared dense output. Check that each occurrence gets the same
+        # row gradient, including when g_output has duplicate entries.
         gx = g_output
         gy = pytensor.tensor.subtensor.advanced_subtensor(g_output, *idx_list)
 

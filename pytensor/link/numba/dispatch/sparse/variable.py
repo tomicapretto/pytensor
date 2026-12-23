@@ -596,6 +596,10 @@ def overload_toarray(matrix):
 
 @overload_method(CSMatrixType, "sum")
 def overload_sum(matrix, axis):
+    # TODO: Normalize negative axes and specialize on rank. Sum data directly
+    # for 1D CSR with axis=0 as for axis=None.
+    # TODO: Match SciPy's integer promotion in both accumulators and output
+    # buffers. Axis reductions of two int8 values of 100 return -56, not 200.
     # 'axis' can be either None, 0, or 1.
     if axis is types.none:
 
