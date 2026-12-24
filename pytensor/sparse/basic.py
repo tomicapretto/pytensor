@@ -1,3 +1,6 @@
+# TODO: Start each docstring summary on the same line as the opening quotes.
+# Leave a blank line between the summary and any further details.
+
 """
 Classes for handling sparse matrices.
 
@@ -28,12 +31,31 @@ contributions before returning the result.
 Avoid defensive canonicalization in individual Ops. Document the input
 requirements and consider checking ``has_canonical_format`` in DebugMode.
 
-TODO: Add ``CSAData`` and ``CSAWithData`` to simplify graphs that read or
-replace stored values without extracting indices, pointers and shape.
-Keep CSM's aliasing guarantees in ``CSAWithData(x, data)``. Copy
-``x.indices`` and ``x.indptr`` and allow sharing only with the replacement
-``data`` via ``view_map = {0: [1]}``. Use rewrites to avoid intermediate
-copies when chaining structured operations.
+TODO: Start with ``CSA`` and ``CSAProperties``. Implement ``csa_data`` and
+``csa_with_data`` as helpers first. Preserve the input family, format,
+shape, index width and storage order when replacing values. Check the
+replacement length and derive the result dtype from the new data.
+
+Before adding dedicated ``CSAData`` and ``CSAWithData`` Ops, compare their
+optimized graphs, runtime and peak memory against those helpers. Check
+whether dedicated Ops avoid extracting unused buffers or enable rewrites
+that the constructor and property extractor cannot already handle.
+
+* ``sin(structured_exp(x))`` already fuses in CVM and Numba via
+  ``local_csm_properties_csm``. The five ``CSMProperties`` nodes in
+  ``structured_dot_grad`` already merge into one.
+* For the structured pullback of a total ``SpSum``, fill the data buffer
+  with the scalar cotangent instead of multiplying sparse ones. This was
+  faster in both backends using only existing Ops.
+* Casting the data before ``sin`` allowed fusion and avoided Numba object
+  mode. Preliminary timings improved in Numba but regressed in CVM.
+  These experiments measured the benefit of operating on stored values.
+  The incremental benefit of dedicated Ops remains unmeasured.
+
+Compare with the same aliasing guarantees. Copy ``x.indices`` and
+``x.indptr`` in both implementations. Numba's current ``CSM`` can share
+these buffers. A dedicated ``CSAWithData(x, data)`` should allow sharing
+only with the replacement ``data`` via ``view_map = {0: [1]}``.
 
 .. code-block:: python
 
@@ -98,6 +120,8 @@ _mtypes = [scipy.sparse.csc_matrix, scipy.sparse.csr_matrix]
 _mtype_to_str = {scipy.sparse.csc_matrix: "csc", scipy.sparse.csr_matrix: "csr"}
 
 
+# TODO: Update docs. Describe the SparseTensorType check on x.type and the error for
+# non-Variables.
 def _is_sparse_variable(x):
     """
 
@@ -118,6 +142,8 @@ def _is_sparse_variable(x):
     return isinstance(x.type, SparseTensorType)
 
 
+# TODO: Update docs. Check the claim that this excludes sparse variables.
+# SparseTensorType subclasses TensorType.
 def _is_dense_variable(x):
     """
 
@@ -138,6 +164,8 @@ def _is_dense_variable(x):
     return isinstance(x.type, TensorType)
 
 
+# TODO: Update docs. Distinguish ndarray inputs from both SciPy sparse families and
+# document unsupported inputs.
 def _is_dense(x):
     """
 
@@ -218,6 +246,8 @@ as_sparse = as_sparse_variable
 as_sparse_or_tensor_variable = as_symbolic
 
 
+# TODO: Update docs. Explain that stored zeros also become ones. Document rank,
+# format and family preservation.
 def sp_ones_like(x):
     """
     Construct a sparse matrix of ones with the same sparsity pattern.
@@ -240,6 +270,8 @@ def sp_ones_like(x):
     return CSM(format=x.format)(ptb.ones_like(data), indices, indptr, _shape)
 
 
+# TODO: Update docs. Describe the empty storage pattern, preserved shape and
+# optional data dtype.
 def sp_zeros_like(x):
     """
     Construct a sparse matrix of zeros.
@@ -320,6 +352,8 @@ discrete_dtypes = int_dtypes + uint_dtypes
 # TODO: Do we need something different for arrays and matrices?
 #       Can we create CSAProperties and do CSMProperties = CSAProperties, perhaps with special
 #       attributes set?
+# TODO: Update docs. Cover both families, the index vector dtypes and the length and
+# dtype of the shape vector.
 class CSMProperties(Op):
     """Create arrays containing all the properties of a given sparse matrix.
 
@@ -623,6 +657,8 @@ CSR = CSM("csr")
 
 
 # TODO: Share one gradient Op for both constructors and keep CSMGrad = CSAGrad.
+# TODO: Update docs. Describe alignment with input storage for both constructors.
+# Sparse formats can store explicit zeros.
 class CSMGrad(Op):
     """Compute the gradient of a CSM.
 
@@ -786,6 +822,8 @@ zcast = Cast("complex128")
 
 
 # NOTE: See TODO in Cast Op
+# TODO: Update docs. Use the parameter name variable consistently and describe which
+# sparse properties survive casting.
 def cast(variable, dtype):
     """
     Cast sparse variable to the desired dtype.
@@ -809,6 +847,8 @@ def cast(variable, dtype):
     return Cast(dtype)(variable)
 
 
+# TODO: Update docs. Update the class and make_node for both sparse families and
+# rank-preserving ndarray output.
 class DenseFromSparse(Op):
     """Convert a sparse matrix to a dense one.
 
@@ -893,6 +933,8 @@ class DenseFromSparse(Op):
 dense_from_sparse = DenseFromSparse()
 
 
+# TODO: Update docs. Explain vector versus single-row inputs and the 1D CSR
+# restriction in both docstrings.
 class SparseFromDense(Op):
     """Convert a dense matrix to a sparse matrix."""
 
@@ -967,6 +1009,8 @@ csr_from_dense = SparseFromDense("csr")
 csc_from_dense = SparseFromDense("csc")
 
 
+# TODO: Update docs. Cover row selection in 2D and element selection in 1D,
+# including the output rank.
 class GetItemList(Op):
     """Select row of sparse matrix, returning them as a new sparse matrix."""
 
@@ -1070,6 +1114,8 @@ class GetItemListGrad(Op):
 get_item_list_grad = GetItemListGrad()
 
 
+# TODO: Update docs. Describe paired integer indexing of 2D sparse inputs and the
+# dense vector result.
 class GetItem2Lists(Op):
     """Select elements of sparse matrix, returning them in a vector."""
 
@@ -1326,6 +1372,8 @@ class GetItem2d(Op):
 get_item_2d = GetItem2d()
 
 
+# TODO: Update docs. Cover v[i] and x[i, j], distinguish scalar and slice results
+# and revisit the gradient note.
 class GetItemScalar(Op):
     """Subtensor of a sparse variable that takes two scalars as index and returns a scalar.
 
@@ -1398,6 +1446,8 @@ class GetItemScalar(Op):
 get_item_scalar = GetItemScalar()
 
 
+# TODO: Update docs. Document the 1D CSR identity case alongside the 2D CSR/CSC
+# swap.
 class Transpose(Op):
     """Transpose of a sparse matrix.
 
@@ -1573,6 +1623,8 @@ class RowScaleCSC(Op):
         return [ins_shapes[0]]
 
 
+# TODO: Update docs. Specify 2D CSR/CSC matrices and arrays, vector length and
+# preservation of the input family.
 def col_scale(x, s):
     """
     Scale each columns of a sparse matrix by the corresponding element of a
@@ -1604,6 +1656,8 @@ def col_scale(x, s):
         raise NotImplementedError()
 
 
+# TODO: Update docs. Describe the same 2D input and output rules as col_scale, with
+# one factor per row.
 def row_scale(x, s):
     """
     Scale each row of a sparse matrix by the corresponding element of
@@ -1683,6 +1737,8 @@ class Diag(Op):
 diag = Diag()
 
 
+# TODO: Update docs. Document the output family and format once the proposed format
+# argument is added.
 def square_diagonal(diag):
     """Produce a square sparse (csc) matrix with a diagonal given by a dense vector."""
     # TODO: Add format="csc" for backward compatibility and pass format=x.format
@@ -1695,6 +1751,8 @@ def square_diagonal(diag):
     return CSC(data, indices, indptr, ptb.as_tensor((n, n)))
 
 
+# TODO: Update docs. Cover CSR vectors and 2D inputs. Distinguish sorting from
+# summing duplicates.
 class EnsureSortedIndices(Op):
     """Re-sort indices of a sparse matrix.
 
@@ -1753,6 +1811,8 @@ class EnsureSortedIndices(Op):
 ensure_sorted_indices = EnsureSortedIndices(inplace=False)
 
 
+# TODO: Update docs. Describe supported ranks and families and clarify the chosen
+# duplicate policy once settled.
 def clean(x):
     """
     Remove explicit zeros from a sparse matrix, and re-sort indices.
@@ -1898,7 +1958,7 @@ class HStack(Stack):
 
 
 def hstack(blocks, format=None, dtype=None):
-    # TODO: Update docstring
+    # TODO: Document 1D blocks as rows and the output rules in Stack.
     """
     Stack sparse matrices horizontally (column wise).
 
@@ -2044,6 +2104,8 @@ def vstack(blocks, format=None, dtype=None):
     return VStack(format=format, dtype=dtype)(*blocks)
 
 
+# TODO: Update docs. Cover matrices and arrays, in-place behavior and removal of
+# stored zeros without combining duplicates.
 class Remove0(Op):
     """Remove explicit zeros from a sparse matrix.
 
@@ -2105,6 +2167,8 @@ remove0 = Remove0()
 # AdvancedSubtensor1.pullback with sparse_grad=True, removed in
 # 6ce8d522b along with pytensor.sparse.sparse_grad.
 # Consider deprecating it before migrating it to sparse arrays.
+# TODO: Update docs. If retained, clarify that x supplies only the shape and
+# repeated row indices contribute additively.
 class ConstructSparseFromList(Op):
     """Constructs a sparse matrix out of a list of 2-D matrix rows.
 

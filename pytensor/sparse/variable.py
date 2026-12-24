@@ -98,6 +98,9 @@ class _sparse_py_operators:
     def __mul__(left, right):
         return multiply(left, right)
 
+    # TODO: Use __rmul__(right, left) and call multiply(left, right) to
+    # preserve operand order, as in __radd__. Keep this override because
+    # TensorVariable.__rmul__ would produce a dense result.
     def __rmul__(left, right):
         return multiply(left, right)
 

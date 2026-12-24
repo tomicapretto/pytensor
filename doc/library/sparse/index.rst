@@ -230,6 +230,9 @@ List of Implemented Operations
           sparse grad for dense inputs.
     - :func:`sampling_dot <pytensor.sparse.basic.sampling_dot>`.
 
+        .. TODO: Document the regular gradient for sparse weights p once
+           implemented. The gradients for dense x and y are dense.
+
         - Both inputs must be dense.
         - The grad implemented is structured for ``p``.
         - Sample of the dot and sample of the gradient.

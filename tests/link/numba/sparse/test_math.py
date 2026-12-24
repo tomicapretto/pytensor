@@ -16,6 +16,10 @@ pytestmark = pytest.mark.filterwarnings("error")
 
 DOT_SHAPES = [((20, 11), (11, 4)), ((10, 3), (3, 1)), ((1, 10), (10, 5))]
 
+# TODO: Test native SamplingDot without object mode for CSR and CSC.
+# Include float64 operands with float32 weights to catch unboxing errors.
+# Check int32 and int64 indices and compare against a small NumPy reference.
+
 
 @pytest.mark.parametrize("format", ["csr", "csc"])
 @pytest.mark.parametrize("y_ndim", [0, 1, 2])
@@ -39,6 +43,8 @@ def test_sparse_dense_multiply(y_ndim, format):
 @pytest.mark.parametrize("sp_format", ["csr", "csc"])
 @pytest.mark.parametrize("x_shape, y_shape", DOT_SHAPES)
 def test_dot_sparse_dense(op, sp_format, x_shape, y_shape):
+    # TODO: Test both Dot output modes with dense vectors and matrices
+    # on either side. Check the cache distinguishes vector and matrix kernels.
     x = ps.matrix(format=sp_format, name="x", shape=x_shape)
     y = pt.matrix("y", shape=y_shape)
     z = op(x, y)
@@ -74,6 +80,8 @@ def test_dot_dense_sparse(op, sp_format, x_shape, y_shape):
 @pytest.mark.parametrize("y_format", ["csr", "csc"])
 @pytest.mark.parametrize("x_shape, y_shape", DOT_SHAPES)
 def test_sparse_dot_sparse_sparse(op, x_format, y_format, x_shape, y_shape):
+    # TODO: Cover 1D CSR and int64 indices. Check that incompatible inner
+    # dimensions raise ValueError before the kernel accesses either buffer.
     x = ps.matrix(x_format, name="x", shape=x_shape)
     y = ps.matrix(y_format, name="y", shape=y_shape)
     z = op(x, y)
@@ -165,7 +173,7 @@ def test_structured_dot_grad(x_format, y_format, x_shape, y_shape):
 @pytest.mark.parametrize("format", ["csr", "csc"])
 @pytest.mark.parametrize("axis", [None, 0, 1])
 def test_sparse_sum(format, axis):
-    # TODO: Check integer overflow on both axes with a 2x2 int8 input filled
+    # TODO: Regression test overflow on axes 0 and 1 with a 2x2 int8 input filled
     # with 100. Expect [200, 200] in SciPy's promoted dtype for CSR and CSC.
     x = ps.matrix(format=format, name="x", shape=(7, 5))
     z = ps.sp_sum(x, axis=axis)
@@ -316,6 +324,8 @@ class TestSparseSparseBinary:
             )
 
     def test_multiply_canonical(self, multiply_fn, canonical_values):
+        # TODO: Cover mixed families, 1D CSR and broadcasting in both orders.
+        # Check the left operand's format and family independently of SciPy.
         x, y = canonical_values
         result = multiply_fn(x, y)
         expected = x.multiply(y)
@@ -443,6 +453,10 @@ def test_sparse_sparse_data_add(format, dtype):
     "x_dtype, y_dtype", [("float64", "float64"), ("int64", "float32")]
 )
 def test_sparse_dense_add(format, x_dtype, y_dtype):
+    # TODO: Regression test (2, 3) + (1, 3) with a static row. Both
+    # operand orders should add the row twice and return shape (2, 3).
+    # TODO: Compare 1D CSR and dense vector, row and column broadcasting
+    # against Python. Reject expansion of the sparse operand.
     x = ps.matrix(format, name="x", dtype=x_dtype, shape=(7, 9))
     y = pt.matrix("y", dtype=y_dtype, shape=(7, 9))
     outputs = [ps.add(x, y), ps.add(y, x)]
@@ -468,6 +482,8 @@ def test_sparse_dense_add(format, x_dtype, y_dtype):
     ],
 )
 def test_structured_sparse_vector_add(format, constructor, shape):
+    # TODO: Cover 1D CSR, promoted dtypes and cancellations. Compare
+    # storage with the chosen CSAWithData semantics as well as dense values.
     x = ps.matrix(format, name="x")
     y = pt.vector("y")
     z = ps.structured_add_s_v(x, y)
@@ -508,6 +524,9 @@ def test_structured_sparse_vector_add(format, constructor, shape):
 @pytest.mark.parametrize("format", ["csr", "csc"])
 @pytest.mark.parametrize("dtype", ["float64", "complex128"])
 def test_structured_sparse_vector_add_nonfinite(format, dtype):
+    # TODO: Turn this into a regression test for nonfinite offsets.
+    # Replace the dense mask reference and NaN expectations below.
+    # Stored zeros at (0, 1) and (1, 0) and the empty row must stay zero.
     if format == "csr":
         constructor = scipy.sparse.csr_matrix
     else:

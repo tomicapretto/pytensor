@@ -274,6 +274,8 @@ def test_sparse_deepcopy(format):
 
 @pytest.mark.parametrize("format", ("csr", "csc"))
 def test_sparse_dense_from_sparse(format):
+    # TODO: Regression test two entries 2 and 3 stored at the same
+    # coordinate in compressed storage. Expect 5 after densifying.
     x = ps.matrix(shape=(5, 3), format=format)
     x_test = sp.sparse.random(5, 3, density=0.5, format=format)
     y = ps.dense_from_sparse(x)
@@ -487,6 +489,8 @@ def test_sparse_get_item_list_wrong_index(format):
 
 @pytest.mark.parametrize("format", ("csr", "csc"))
 def test_sparse_get_item_list_grad(format):
+    # TODO: Regression test repeated rows [0, -2] on a two-row input.
+    # Compare against the sum of both cotangent rows at row 0.
     x = ps.matrix(format, name="x", shape=(6, 5), dtype=config.floatX)
     idx = pt.ivector("idx")
     gz = ps.matrix(format, name="gz", shape=(4, 5), dtype=config.floatX)
@@ -520,6 +524,8 @@ def test_sparse_get_item_list_grad_wrong_index(format):
 
 @pytest.mark.parametrize("format", ("csr", "csc"))
 def test_sparse_get_item_2lists(format):
+    # TODO: Regression test x[[0], [0, 1]] and its pullback. Expect
+    # both entries of the first row and a gradient at each coordinate.
     x = ps.matrix(format, name="x", shape=(6, 5), dtype=config.floatX)
     ind1 = pt.ivector("ind1")
     ind2 = pt.ivector("ind2")
@@ -583,6 +589,8 @@ def test_sparse_get_item_2lists_wrong_index(format, ind1_test, ind2_test):
 
 @pytest.mark.parametrize("format", ("csr", "csc"))
 def test_sparse_get_item_2lists_grad(format):
+    # TODO: Regression test repeated coordinates with cotangents [2, 3].
+    # Expect 5 at the selected coordinate, including negative aliases.
     x = ps.matrix(format, name="x", shape=(6, 5), dtype=config.floatX)
     ind1 = pt.ivector("ind1")
     ind2 = pt.ivector("ind2")

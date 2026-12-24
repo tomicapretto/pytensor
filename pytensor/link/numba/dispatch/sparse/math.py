@@ -27,6 +27,17 @@ from pytensor.sparse import (
 )
 
 
+# TODO: Implement all six sparse-sparse comparisons natively in Numba.
+# They currently enter object mode to run the Python perform method.
+# For <, > and !=, visit the union of stored coordinates. For ==, <=
+# and >=, also emit True where both inputs have implicit zeros.
+
+# TODO: Implement all six sparse-dense comparisons natively to avoid
+# object mode. Specialize on the comparison, rank and sparse format.
+# Fill the bool output by comparing zero with y, then walk CSR/CSC
+# storage to update stored coordinates without a dense copy of x.
+
+
 @register_funcify_default_op_cache_key(SpSum)
 def numba_funcify_SpSum(op, node, **kwargs):
     axis = op.axis
@@ -39,6 +50,8 @@ def numba_funcify_SpSum(op, node, **kwargs):
     return perform, cache_version
 
 
+# TODO: Drop the vector Op registration after the merge. Keep specializing
+# on y.ndim and adapt the kernels for 1D CSR, broadcasting and index width.
 @register_funcify_default_op_cache_key(MultiplySparseDense)
 @register_funcify_default_op_cache_key(MultiplySparseDenseVector)
 def numba_funcify_MultiplySparseDense(op, node, **kwargs):
@@ -130,6 +143,14 @@ def numba_funcify_MultiplySparseDense(op, node, **kwargs):
 @register_funcify_and_cache_key(Dot)
 @register_funcify_and_cache_key(StructuredDot)
 def numba_funcify_SparseDot(op, node, **kwargs):
+    # TODO: Adapt Dot and StructuredDot to 1D CSR and both index widths.
+    # Avoid uint32 views and width-specific sentinels. Include input ranks
+    # and index widths in specialization keys where they affect the kernel.
+    # In particular, x.ndim selects the dense-vector @ sparse kernel but
+    # is missing from the current key.
+    # TODO: Support Dot(sparse_output=True) in both mixed operand orders.
+    # Reuse the sparse product path for two sparse inputs and keep direct
+    # dense accumulation when a dense result is requested.
     # Inputs can be of types: (sparse, dense), (dense, sparse), (sparse, sparse).
     # Dot always returns a dense result.
     # StructuredDot returns a sparse object when all entries are sparse, otherwise dense.
@@ -203,6 +224,8 @@ def numba_funcify_SparseDot(op, node, **kwargs):
         return spmspm_dense, cache_key
 
     if x_is_sparse and y_is_sparse:
+        # TODO: Check the contraction dimensions before indexing y's buffers
+        # in every format combination. Verify canonical output ordering.
         # General spmspm algorithm in CSR format
         @numba_basic.numba_njit
         def _spmspm_csr(x, y, n_row, n_col):
@@ -474,6 +497,13 @@ def numba_funcify_SparseDot(op, node, **kwargs):
         return dmspm, cache_key
 
 
+# TODO: Implement SamplingDot natively for CSR/CSC with both index widths.
+# Object mode currently computes the full dense product. Compute weighted
+# row products only at stored coordinates. See e872203a7 and 810b3b7bc.
+
+
+# TODO: Register the unified StructuredDotGrad once. Use op.format in
+# dispatch and the cache key. Respect both index widths without uint32 views.
 @register_funcify_and_cache_key(StructuredDotGradCSR)
 @register_funcify_and_cache_key(StructuredDotGradCSC)
 def numba_funcify_StructuredDotGrad(op, node, **kwargs):
@@ -910,6 +940,9 @@ def numba_funcify_AddSparseSparse(op, node, **kwargs):
 
 @register_funcify_and_cache_key(MultiplySparseSparse)
 def numba_funcify_MultiplySparseSparse(op, node, **kwargs):
+    # TODO: Support 1D CSR and broadcasting in both directions. Preserve
+    # the left operand's family and format. Include any specialization
+    # on static broadcastable axes in the cache key.
     # NOTE: There are promotions to uint64 in a few places.
     # The reason is numba promotes uint32 + uint32 to uint64,
     # while uint64 + uint64 is just as fast.
@@ -1100,6 +1133,9 @@ def numba_funcify_MultiplySparseSparse(op, node, **kwargs):
 
 @register_funcify_default_op_cache_key(AddSparseDense)
 def numba_funcify_AddSparseDense(op, node, **kwargs):
+    # TODO: Handle 1D CSR with z[indices[k]] += data[k]. For broadcasted y,
+    # initialize z at x.shape in the promoted dtype before adding sparse
+    # entries. Include any static broadcasting specialization in the cache key.
     x, y = node.inputs
     [z] = node.outputs
     out_dtype = z.type.dtype
@@ -1165,6 +1201,9 @@ def numba_funcify_AddSparseSparseData(op, node, **kwargs):
 
 @register_funcify_and_cache_key(StructuredAddSparseDenseVector)
 def numba_funcify_StructuredAddSparseDenseVector(op, node, **kwargs):
+    # TODO: Replace the finite and nonfinite paths with one loop adding
+    # y[column] only for nonzero input values. Leave implicit zeros alone.
+    # Support 1D CSR and promoted dtypes if the dedicated Op remains.
     # NOTE: There are promotions to uint64 in a few places.
     # The reason is numba promotes uint32 + uint32 to uint64,
     # while uint64 + uint64 is just as fast.

@@ -1,3 +1,6 @@
+# TODO: Start each docstring summary on the same line as the opening quotes.
+# Leave a blank line between the summary and any further details.
+
 from functools import wraps
 from warnings import warn
 
@@ -472,6 +475,8 @@ class AddSparseSparse(Op):
 add_s_s = AddSparseSparse()
 
 
+# TODO: Update docs. Specify identical family, format, shape, data dtype and storage
+# order. Explain cancellation to stored zeros.
 class AddSparseSparseData(Op):
     """Add two sparse matrices assuming they have the same sparsity pattern.
 
@@ -547,8 +552,10 @@ class AddSparseSparseData(Op):
 add_s_s_data = AddSparseSparseData()
 
 
+# TODO: Align broadcasting across backends. Python lets SciPy broadcast y
+# to x.shape, Numba asserts equal shapes and C assumes they match without
+# checking. Only allow y to expand, following PyTensor's static broadcasting rules.
 class AddSparseDense(Op):
-    # add(sparse, sparse).
     # see the doc of add() for more detail.
     __props__ = ()
 
@@ -557,6 +564,11 @@ class AddSparseDense(Op):
         assert x.format in ("csr", "csc")
         out_dtype = ps.upcast(x.type.dtype, y.type.dtype)
 
+        # TODO: Support 1D CSR plus a dense vector and 2D CSR/CSC plus a
+        # dense vector or matrix. Reject incompatible ranks and dimensions.
+        # Fix the output shape: (2, 3) + (1, 3) currently declares (1, 3).
+        # Start from x.type.shape and refine unknown dimensions with known
+        # non-broadcastable dimensions of y, aligned from the right.
         # The magic number two here arises because L{scipy.sparse}
         # objects must be matrices (have dimension 2)
         assert y.type.ndim == 2
@@ -573,6 +585,8 @@ class AddSparseDense(Op):
 
         # The asarray is needed as in some case, this return a
         # numpy.matrixlib.defmatrix.matrix object and not an ndarray.
+        # TODO: Keep np.asarray with the declared dtype. SciPy 1.18.1 still
+        # returns np.matrix for spmatrix + ndarray.
         out[0] = np.asarray(x + y, dtype=node.outputs[0].type.dtype)
 
     def pullback(self, inputs, outputs, gout):
@@ -580,15 +594,29 @@ class AddSparseDense(Op):
         (gz,) = gout
         assert psb._is_sparse_variable(x) and psb._is_dense_variable(y)
         assert psb._is_dense_variable(gz)
+        # TODO: Consider gathering gz at x's stored coordinates and using
+        # CSAWithData to avoid building and multiplying sparse ones.
+        # TODO: Returning gz unchanged gives y the wrong gradient shape and
+        # misses contributions when y broadcasts. Sum gz over expanded axes,
+        # keeping y's singleton axes and dropping added leading axes.
         return psb.sp_ones_like(x) * gz, gz
 
+    # TODO (low priority): Add a direct pushforward respecting the sparse
+    # pattern, dense broadcasting and disconnected tangents.
+
     def infer_shape(self, node, shapes):
+        # TODO: Return [shapes[0]] since only y can expand.
         return [shapes[1]]
 
 
 add_s_d = AddSparseDense()
 
 
+# TODO: Only add y where x is nonzero. Keep implicit and explicit zeros
+# zero even for nonfinite y. C currently adds to explicit zeros, while
+# Python and Numba can propagate NaN to implicit zeros via the dense mask.
+# TODO: Update docs. Cover both families, 1D CSR and vector length. Explain that
+# only nonzero input values receive offsets, even with nonfinite y.
 class StructuredAddSparseDenseVector(Op):
     """Structured addition of a sparse matrix and a dense vector.
 
@@ -620,6 +648,10 @@ class StructuredAddSparseDenseVector(Op):
 
         assert y.type.ndim == 1
 
+        # TODO: Support 1D CSR and 2D CSR/CSC. Check y.shape[0] against
+        # x.shape[-1] statically when known and at runtime otherwise.
+        # Consider x.type.clone(dtype=ps.upcast(x.dtype, y.dtype)) to
+        # preserve family, format and static shape while promoting data.
         if x.type.dtype != y.type.dtype:
             raise NotImplementedError()
         return Apply(
@@ -633,6 +665,10 @@ class StructuredAddSparseDenseVector(Op):
         (out,) = outputs
         assert psb._is_sparse(x) and not psb._is_sparse(y)
         assert x.shape[1] == y.shape[0]
+        # TODO: Avoid densifying x. For d = csa_data(x), gather y[indices]
+        # in CSR or repeat y by diff(indptr) in CSC. Use a conditional
+        # selection, e.g. csa_with_data(x, switch(d != 0, d + offsets, 0)).
+        # Delegate differentiation, including pushforward, to the components.
         out[0] = x.__class__(x + (x.toarray() != 0) * y)
 
     def pullback(self, inputs, outputs, gout):
@@ -640,6 +676,10 @@ class StructuredAddSparseDenseVector(Op):
         (gz,) = gout
         assert psb._is_sparse_variable(x) and not psb._is_sparse_variable(y)
         assert psb._is_sparse_variable(gz)
+        # TODO: Both gradients currently include contributions outside x's
+        # nonzero pattern. Restrict gz to the active input coordinates for
+        # gx, even where the output cancels. Sum gx by column for dense gy.
+        # For 1D CSR, return gx as a dense vector without reducing it.
         return gz, sp_sum(gz, axis=0, sparse_grad=True)
 
     def infer_shape(self, node, ins_shapes):
@@ -651,6 +691,8 @@ structured_add_s_v = StructuredAddSparseDenseVector()
 
 # TODO: Document sparse arrays and matrices, the left operand rule for
 # sparse addition and the dense result for mixed sparse/dense inputs.
+# Explain that only the dense operand can broadcast to the sparse shape.
+# In mixed sums only the sparse operand gets a structured gradient.
 def add(x, y):
     """
     Add two matrices, at least one of which is sparse.
@@ -704,6 +746,8 @@ def add(x, y):
         raise NotImplementedError()
 
 
+# TODO: Update docs. Distinguish sparse-sparse and mixed results, supported ranks
+# and which operand gets a structured gradient.
 def subtract(x, y):
     """
     Subtract two matrices, at least one of which is sparse.
@@ -745,6 +789,12 @@ def sub(x, y):
 sub.__doc__ = subtract.__doc__
 
 
+# TODO: Allow mixed sparse matrices and arrays. Infer the broadcasted shape
+# in make_node using PyTensor's static broadcasting rules. Keep the left
+# operand's family and format even when a 1D CSR array expands to 2D.
+# Two vectors always yield a 1D CSR array. Normalize SciPy's x.multiply(y)
+# result to the declared rank, format and family, since broadcasting can
+# change all three at runtime.
 class MultiplySparseSparse(Op):
     # mul(sparse, sparse)
     # See the doc of mul() for more detail
@@ -755,6 +805,8 @@ class MultiplySparseSparse(Op):
         assert x.format in ("csr", "csc")
         assert y.format in ("csr", "csc")
         out_dtype = ps.upcast(x.type.dtype, y.type.dtype)
+        # TODO: Reject incompatible static dimensions and preserve known
+        # lengths with x.type.clone(dtype=out_dtype, shape=broadcasted_shape).
         return Apply(
             self,
             [x, y],
@@ -765,6 +817,8 @@ class MultiplySparseSparse(Op):
         (x, y) = inputs
         (out,) = outputs
         assert psb._is_sparse(x) and psb._is_sparse(y)
+        # TODO: Allow 1D CSR and valid broadcasting. Normalize x.multiply(y)
+        # to the declared output type, including when SciPy returns COO.
         assert len(x.shape) == 2
         assert y.shape == x.shape
         # This calls the element-wise multiple
@@ -774,15 +828,22 @@ class MultiplySparseSparse(Op):
     def pullback(self, inputs, outputs, gout):
         (x, y) = inputs
         (gz,) = gout
+        # TODO: When broadcasting, sum each gradient over its expanded
+        # axes and restore the corresponding input rank and shape.
         return y * gz, x * gz
 
     def infer_shape(self, node, shapes):
+        # TODO: Infer the broadcasted shape from both operands. Either
+        # operand can expand, including a vector paired with a matrix.
         return [shapes[0]]
 
 
 mul_s_s = MultiplySparseSparse()
 
 
+# TODO: Absorb MultiplySparseDenseVector. Document elementwise multiplication
+# by dense scalars, vectors and matrices, including implicit vs stored zeros
+# with nonfinite operands. Keep the regular gradient.
 class MultiplySparseDense(Op):
     # mul(sparse, dense)
     # See the doc of mul() for more detail
@@ -798,6 +859,10 @@ class MultiplySparseDense(Op):
 
         # The magic number two here arises because L{scipy.sparse}
         # objects must be matrices (have dimension 2)
+        # TODO: Accept y.ndim == 1 and align it with x.shape[-1]. Use the
+        # same dtype promotion for all ranks. Support 1D CSR and 2D CSR/CSC
+        # matrices and arrays. Validate static broadcasting, reject conflicts
+        # and retain known dimensions, sparse family and format.
         # Broadcasting of the sparse matrix is not supported.
         # We support nd == 0 used by grad of SpSum()
         if y.type.ndim not in (0, 2):
@@ -830,6 +895,11 @@ class MultiplySparseDense(Op):
         out_dtype = node.outputs[0].dtype
         assert psb._is_sparse(x) and psb._is_dense(y)
 
+        # TODO: Use x.multiply(y) for all ranks and restore the declared
+        # dtype, family and format if SciPy returns COO or promotes differently.
+        # Match SciPy without densifying x. With an infinite factor, an
+        # implicit zero stays zero while a stored zero produces NaN.
+        # Keep the regular pullback even though only stored entries are scaled.
         if x.dtype == out_dtype:
             z = x.copy()
         else:
@@ -842,7 +912,6 @@ class MultiplySparseDense(Op):
         else:  # y_ndim == 2
             # if we have enough memory to fit y, maybe we can fit x.asarray()
             # too?
-            # TODO: change runtime from O(M*N) to O(nonzeros)
             M, N = x.shape
             assert x.shape == y.shape
             indices = x.indices
@@ -863,6 +932,10 @@ class MultiplySparseDense(Op):
         (gz,) = gout
         assert psb._is_sparse_variable(x) and psb._is_dense_variable(y)
         assert psb._is_sparse_variable(gz)
+        # TODO: Reduce each product over the axes expanded by broadcasting
+        # and restore each input's rank and shape. For vector y, sum x * gz
+        # over rows only for 2D x. Keep scalar reductions sparse and rely on
+        # common dtype promotion instead of the vector Op's manual casts.
         if y.type.ndim == 0:
             # y was broadcast against every entry of x, so its gradient is the
             # sum of the contributions of all entries. Reduce on the sparse
@@ -873,12 +946,14 @@ class MultiplySparseDense(Op):
         return y * gz, gy
 
     def infer_shape(self, node, shapes):
+        # TODO: Follow the same broadcasting rules as make_node.
         return [shapes[0]]
 
 
 mul_s_d = MultiplySparseDense()
 
 
+# TODO: Remove this Op and mul_s_v once MultiplySparseDense handles vectors.
 class MultiplySparseDenseVector(Op):
     """Element-wise multiplication of sparse matrix by a broadcasted dense vector element wise.
 
@@ -887,8 +962,6 @@ class MultiplySparseDenseVector(Op):
     The grad implemented is regular, i.e. not structured.
 
     """
-
-    # TODO: Merge with the MultiplySparseDense Op
 
     __props__ = ()
 
@@ -962,6 +1035,10 @@ class MultiplySparseDenseVector(Op):
 mul_s_v = MultiplySparseDenseVector()
 
 
+# TODO: Update docs. Include dense scalars, vectors and matrices among the operands.
+# Explain elementwise broadcasting and dtype promotion. With two sparse
+# operands, keep the left operand's family and format. With one, keep
+# the sparse operand's family and format regardless of operand order.
 def multiply(x, y):
     """
     Multiply elementwise two matrices, at least one of which is sparse.
@@ -995,13 +1072,19 @@ def multiply(x, y):
 
     assert x_is_sparse_variable or y_is_sparse_variable
     if x_is_sparse_variable and y_is_sparse_variable:
+        # TODO: Verify float32/float64 promotion in both orders across
+        # backends and remove this asymmetric cast if mul_s_s handles it.
         # mul_s_s is not implemented if the types differ
         if y.dtype == "float64" and x.dtype == "float32":
             x = x.astype("float64")
         return mul_s_s(x, y)
+    # TODO: After merging the dense paths, simplify the remaining dispatch.
+    # The assertion above already guarantees one sparse operand here.
     elif x_is_sparse_variable or y_is_sparse_variable:
         if y_is_sparse_variable:
             x, y = y, x
+        # TODO: Dispatch all dense ranks to mul_s_d and let it promote
+        # both operands. Remove the asymmetric cast and the mul_s_v branch.
         # mul is unimplemented if the dtypes differ
         if y.dtype == "float64" and x.dtype == "float32":
             x = x.astype("float64")
@@ -1027,6 +1110,10 @@ def mul(x, y):
 mul.__doc__ = multiply.__doc__
 
 
+# TODO: Update docs. Specify sparse operand families, shape requirements and the
+# sparse result format and dtype. For ==, <= and >=, two implicit zeros
+# compare true. The sparse result may store every entry, so preserve
+# SciPy's SparseEfficiencyWarning.
 class __ComparisonOpSparseSparse(Op):
     """
     Used as a superclass for all comparisons between two sparses matrices.
@@ -1052,6 +1139,10 @@ class __ComparisonOpSparseSparse(Op):
         raise NotImplementedError()
 
     def make_node(self, x, y):
+        # TODO: Require equal ranks and shapes without broadcasting. Merge
+        # known dimensions and reject static conflicts. Raise ValueError for
+        # runtime mismatches too, even for eq/neq where SciPy 1.x can return
+        # a scalar bool instead of an elementwise mask.
         x = psb.as_sparse_variable(x)
         y = psb.as_sparse_variable(y)
 
@@ -1068,15 +1159,21 @@ class __ComparisonOpSparseSparse(Op):
         assert x.shape == y.shape
         # FIXME: Scipy csc > csc outputs csr format, but make_node assumes it will be the same as inputs
         # Casting to respect make_node, but this is very inefficient
-        # TODO: Why not go with default bool?
+        # TODO: Once SparseTensorType supports bool, declare bool in make_node
+        # and drop the uint8 cast here, matching dense PyTensor comparisons.
         out[0] = (
             self.comparison(x, y).astype("uint8").asformat(node.outputs[0].type.format)
         )
 
+    # TODO: Match LogicalComparison.pullback. Return a sparse zero for
+    # each input with its shape and format using zeros_like(dtype=config.floatX)
+    # once SparseVariable.zeros_like accepts dtype.
     def infer_shape(self, node, ins_shapes):
         return [ins_shapes[0]]
 
 
+# TODO: Keep these Ops to avoid densifying the sparse operand. Document
+# supported ranks, equal shapes and the dense boolean result.
 class __ComparisonOpSparseDense(Op):
     """
     Used as a superclass for all comparisons between sparse and dense matrix.
@@ -1104,6 +1201,9 @@ class __ComparisonOpSparseDense(Op):
     def make_node(self, x, y):
         x, y = psb.as_sparse_variable(x), ptb.as_tensor_variable(y)
 
+        # TODO: Support 1D CSR and 2D CSR/CSC matrices and arrays. Require
+        # equal shapes without broadcasting. Reject static conflicts and
+        # merge known dimensions from both inputs in the bool TensorType.
         assert y.type.ndim == 2
         out = TensorType(dtype="uint8", shape=(None, None))()
         return Apply(self, [x, y], [out])
@@ -1114,14 +1214,20 @@ class __ComparisonOpSparseDense(Op):
         assert psb._is_sparse(x)
         assert x.shape == y.shape
         assert psb._is_dense(y)
+        # TODO: Keep SciPy's comparison in Python and normalize the dense
+        # result with np.asarray using the declared boolean dtype.
         o = self.comparison(x, y).astype("uint8")
         o = np.asarray(o)
         out[0] = o
 
+    # TODO: Implement pullback with config.floatX zeros for both inputs.
+    # Keep x's gradient sparse and y's dense, as in their respective inputs.
     def infer_shape(self, node, ins_shapes):
         return [ins_shapes[0]]
 
 
+# TODO: Update docs. Explain operand dispatch and how reversed comparisons preserve
+# the order of the original expression.
 def __ComparisonSwitch(SS, SD, DS):
     """
 
@@ -1148,6 +1254,9 @@ def __ComparisonSwitch(SS, SD, DS):
     """
 
     def helper(x, y):
+        # TODO: SciPy sparse arrays lack getnnz and fall through to dense
+        # conversion. Use psb.as_sparse_or_tensor_variable for both operands
+        # once as_symbolic handles sparray, preserving their original order.
         if hasattr(x, "getnnz"):
             x = psb.as_sparse_variable(x)
         if hasattr(y, "getnnz"):
@@ -1281,10 +1390,11 @@ le = __ComparisonSwitch(less_equal_s_s, less_equal_s_d, greater_equal_s_d)
 ge = __ComparisonSwitch(greater_equal_s_s, greater_equal_s_d, less_equal_s_d)
 
 
+# TODO: Deprecate TrueDot in favor of Dot(sparse_output=True). Keep a
+# compatibility wrapper that forwards grad_preserves_dense, including
+# positional calls such as TrueDot(False). A plain alias would change
+# the default output to dense.
 class TrueDot(Op):
-    # TODO
-    # Simplify code by splitting into DotSS and DotSD.
-
     __props__ = ()
 
     # The grad_preserves_dense attribute doesn't change the
@@ -1372,6 +1482,8 @@ class TrueDot(Op):
         return [(shapes[0][0], shapes[1][1])]
 
 
+# TODO: Keep true_dot as a public wrapper around Dot(sparse_output=True).
+# Preserve grad_preserves_dense and document the equivalent dot call.
 def true_dot(x, y, grad_preserves_dense=True):
     """
     Operation for efficiently calculating the dot product when
@@ -1421,10 +1533,17 @@ def true_dot(x, y, grad_preserves_dense=True):
         return psb.transpose(TrueDot(grad_preserves_dense)(y.T, x.T))
 
 
+# TODO: Share matmul shape and dtype checks with Dot. Drop BSR support
+# without a deprecation period. Support 1D CSR and 2D CSR/CSC matrices
+# and arrays, including vector products with scalar results.
 class StructuredDot(Op):
     __props__ = ()
 
     def make_node(self, a, b):
+        # TODO: Reject incompatible contraction dimensions and preserve all
+        # known output dimensions. For two sparse inputs, use the left
+        # family and format for 2D results and CSR arrays for vectors.
+        # Mixed sparse/dense products and scalar results are dense.
         a = psb.as_sparse_variable(a)
         assert a.format in ("csr", "csc", "bsr")
 
@@ -1453,6 +1572,11 @@ class StructuredDot(Op):
     def perform(self, node, inputs, outputs):
         (a, b) = inputs
         (out,) = outputs
+        # TODO: Check the contracted axes for all rank combinations. Use
+        # a @ b because * is elementwise for sparse arrays. Drop pre-1.0
+        # SciPy workarounds, including the column-vector reshape. Check
+        # whether the dtype cast is still needed. Normalize sparse results
+        # to the declared type and check whether indices need sorting.
         if a.shape[1] != b.shape[0]:
             raise ValueError(
                 "shape mismatch in StructuredDot.perform", (a.shape, b.shape)
@@ -1487,6 +1611,10 @@ class StructuredDot(Op):
         out[0] = np.asarray(variable, str(variable.dtype))
 
     def pullback(self, inputs, outputs, gout):
+        # TODO: Only ga is structured today. Explore preserving both input
+        # patterns when b is sparse. For matrices, try computing gb as
+        # structured_dot_grad(b.T, a.T, g_out.T).T. Preserve each input's
+        # format and stored zeros. Handle vector promotion and restore ranks.
         # NOTE: a is sparse; b and g_out are both dense or sparse.
         # Python and Numba backends support sparse b and g_out.
         # C backend only supports dense b and g_out.
@@ -1497,12 +1625,15 @@ class StructuredDot(Op):
         return [structured_dot_grad(a, b, g_out), structured_dot(a.T, g_out)]
 
     def infer_shape(self, node, shapes):
+        # TODO: Share the 1D/2D matmul shape rules with make_node and Dot.
         return [(shapes[0][0], shapes[1][1])]
 
 
 _structured_dot = StructuredDot()
 
 
+# TODO: Update docs. Cover both orders, vector and scalar results, when
+# the output is sparse and which inputs receive structured gradients.
 def structured_dot(x, y):
     """
     Structured Dot is like dot, except that only the gradient wrt non-zero elements of the sparse matrix
@@ -1528,10 +1659,10 @@ def structured_dot(x, y):
 
     """
 
-    # @todo: Maybe the triple-transposition formulation (when x is dense)
-    # is slow. See if there is a direct way to do this.
-    # (JB 20090528: Transposing tensors and sparse matrices is constant-time,
-    # inplace, and fast.)
+    # TODO: Use as_sparse_or_tensor_variable for both inputs. getnnz misses
+    # sparse arrays and raw ndarrays currently fail the variable check.
+    # Benchmark direct dense @ sparse against (y.T @ x.T).T, accounting
+    # for backend copies and the rank changes with vector operands.
 
     if hasattr(x, "getnnz"):
         x = psb.as_sparse_variable(x)
@@ -1552,6 +1683,16 @@ def structured_dot(x, y):
         return _structured_dot(y.T, x.T).T
 
 
+# TODO: Unify StructuredDotGradCSC and StructuredDotGradCSR into
+# StructuredDotGrad(format), with format in __props__. Keep computing
+# only the gradient values at the stored coordinates of the left input.
+# TODO: Both C kernels assume dense b and g_ab. CVM currently fails with
+# "expected an ndarray" for sparse inputs. Raise NotImplementedError during
+# C code generation for that case so CVM can fall back to perform.
+# TODO: Modernize both kernels. Read indices and indptr using their declared
+# int32 or int64 buffer types. Use npy_intp for dimensions, strides and loop
+# counters. Check bounds before pointer arithmetic and allocate the result
+# with the declared promoted dtype instead of assuming g_ab.dtype.
 class StructuredDotGradCSC(COp):
     # Op that produces the grad of StructuredDot.
 
@@ -1822,7 +1963,20 @@ class StructuredDotGradCSR(COp):
 sdg_csr = StructuredDotGradCSR()
 
 
+# TODO: Rename the arguments to a, b, gz. Support CSR/CSC matrices and
+# arrays, coordinating 1D CSR promotion and rank restoration with the pullback.
+# TODO: Extract indices and indptr once for StructuredDotGrad(format)
+# and return csa_with_data(a, g_a_data) to preserve family, format,
+# shape and storage pattern. This simplifies graph construction. FAST_COMPILE,
+# CVM and NUMBA already merge the five CSMProperties nodes into one.
 def structured_dot_grad(sparse_A, dense_B, ga):
+    """Compute the left operand's structured gradient for ``sparse_A @ dense_B``.
+
+    Given the output cotangent ``ga``, evaluate ``ga @ dense_B.T`` only at
+    stored coordinates of ``sparse_A``, including explicitly stored zeros.
+    The result retains the left matrix's CSR or CSC storage pattern.
+    Both ``dense_B`` and ``ga`` can be sparse when the right operand is sparse.
+    """
     if sparse_A.type.format in ("csc", "csr"):
         if sparse_A.type.format == "csc":
             sdgcsx = sdg_csc
@@ -1844,6 +1998,12 @@ def structured_dot_grad(sparse_A, dense_B, ga):
         raise NotImplementedError()
 
 
+# TODO: Update docs. Cover CSR and CSC in make_node and explain how nonbinary p
+# values weight the sampled product.
+# TODO: Decide whether sharing the row dot products with StructuredDotGrad
+# is worth a SampledDotData Op. This is an open question. Prefer a small
+# amount of duplication if sharing complicates either kernel or prevents
+# applying the weights in the same pass.
 class SamplingDot(Op):
     """Compute the dot product ``dot(x, y.T) = z`` for only a subset of `z`.
 
@@ -1887,8 +2047,11 @@ class SamplingDot(Op):
         if not psb._is_sparse_variable(p):
             raise TypeError(p)
 
-        # TODO: use it.
-        # dtype_out = ps.upcast(x.type.dtype, y.type.dtype, p.type.dtype)
+        # TODO: Require 2D dense x and y with equal column counts and a
+        # CSR/CSC matrix or array p of shape (x.shape[0], y.shape[0]).
+        # Reject static conflicts and merge known dimensions from all inputs.
+        # Clone p.type with that shape and ps.upcast(x.dtype, y.dtype, p.dtype).
+        # Using p.dtype alone can disagree with perform and break Numba unboxing.
 
         return Apply(self, [x, y, p], [p.type()])
 
@@ -1904,11 +2067,18 @@ class SamplingDot(Op):
         if not psb._is_sparse(p):
             raise TypeError(p)
 
+        # TODO: Validate dynamic shapes too. SciPy can silently broadcast p,
+        # contradicting infer_shape. Avoid materializing the full x @ y.T.
+        # For each stored (i, j), compute p[i, j] * dot(x[i], y[j]) and
+        # rebuild from the new data in p's storage order, including zeros.
         out[0] = p.__class__(p.multiply(np.dot(x, y.T)))
 
     def pullback(self, inputs, outputs, gout):
         (x, y, p) = inputs
         (gz,) = gout
+        # TODO: Implement the regular gradient for p with sampling_dot(x, y, gz).
+        # Sample at gz's coordinates, including those outside p's pattern.
+        # Restore p's sparse family and format if they differ from gz's.
         rval = [dot(p * gz, y), dot((p * gz).T, x), grad_not_implemented(self, 2, p)]
 
         return rval
@@ -1920,13 +2090,20 @@ class SamplingDot(Op):
 sampling_dot = SamplingDot()
 
 
+# TODO: Unify Dot and TrueDot. Add sparse_output=False to Dot and dot.
+# Include sparse_output in __props__ so dense and sparse outputs cannot
+# merge. Keep grad_preserves_dense out of __props__ as in TrueDot.
+# TODO: Share rank, shape and dtype rules with StructuredDot. Consider
+# whether an abstract base Op simplifies this more than shared helpers.
 class Dot(Op):
     __props__ = ()
 
     def __str__(self):
+        # TODO: Show sparse_output in printed graphs.
         return "Sparse" + self.__class__.__name__
 
     def infer_shape(self, node, shapes):
+        # TODO: Reuse these four matmul cases in make_node and StructuredDot.
         xshp, yshp = shapes
         x, y = node.inputs
         if x.ndim == 2 and y.ndim == 2:
@@ -1940,6 +2117,13 @@ class Dot(Op):
         raise NotImplementedError()
 
     def make_node(self, x, y):
+        # TODO: Normalize both inputs with as_sparse_or_tensor_variable before
+        # promotion. Accept 1D CSR and 2D CSR/CSC matrices and arrays. Drop
+        # BSR. Keep x.type.shape and y.type.shape, including sparse dimensions,
+        # and reject incompatible known contraction lengths.
+        # TODO: Always return dense scalars for two vectors. With sparse_output
+        # return CSR arrays for vectors. For 2D results preserve the family
+        # and format of the first sparse operand in the original order.
         dtype_out = ps.upcast(x.dtype, y.dtype)
 
         # Sparse dot product should have at least one sparse variable
@@ -2000,6 +2184,10 @@ class Dot(Op):
         if not x_is_sparse and not y_is_sparse:
             raise TypeError(x)
 
+        # TODO: Delegate to x @ y in Python. Normalize to the declared
+        # representation and dtype, checking the actual result before
+        # calling toarray(). Recheck TrueDot's uint64 workaround. Leave
+        # specialized accumulation to Numba.
         # Multiplication of objects of `*_matrix` type means dot product
         rval = x * y
 
@@ -2008,6 +2196,13 @@ class Dot(Op):
 
         out[0] = np.asarray(rval, dtype=node.outputs[0].dtype)
 
+    # TODO: Keep regular gradients. Dot's dense mode returns dense gradients.
+    # In sparse mode preserve sparse inputs' family and format and return
+    # dense gradients for dense inputs unless grad_preserves_dense=False.
+    # Request the target representation directly for each product.
+    # TODO: Update docs and handle CSR vectors on either or both sides.
+    # For two vectors handle scalar gz explicitly. Restore each gradient's
+    # rank and static shape after promotion.
     def pullback(self, inputs, outputs, gout):
         """Compute the gradient of ``x @ y`` with respect to `x` and `y`.
 
@@ -2056,6 +2251,10 @@ class Dot(Op):
 _dot = Dot()
 
 
+# TODO: Replace getnnz checks with shared input conversion for raw ndarrays,
+# sparse matrices and arrays. Document ranks, sparse_output, gradient options
+# and the difference from pt.dot's StructuredDot dispatch. Correct the
+# UsmmCscDense example to specify CSC.
 def dot(x, y):
     """Efficiently compute the dot product when one or all operands are sparse.
 
@@ -2098,6 +2297,8 @@ def dot(x, y):
     return _dot(x, y)
 
 
+# TODO: Update docs. Specify the supported 2D operand combinations, sparse families
+# and shape required for z.
 class Usmm(Op):
     """Computes the dense matrix resulting from ``alpha * x @ y + z``.
 
@@ -2127,6 +2328,12 @@ class Usmm(Op):
             Dense matrix.
 
         """
+        # TODO: Normalize inputs before dtype promotion. Keep this Op 2D,
+        # accepting CSR/CSC matrices and arrays on either side, excluding BSR.
+        # Normalize scalar alpha to the same representation as UsmmCscDense.
+        # Check the contraction length and require z.shape == (x.shape[0],
+        # y.shape[1]) without broadcasting. Merge known output dimensions
+        # from x, y and z and check dynamic dimensions at runtime.
         if not psb._is_sparse_variable(x) and not psb._is_sparse_variable(y):
             # If x and y are tensor, we don't want to use this class
             # We should use Dot22 and Gemm in that case.
@@ -2164,6 +2371,8 @@ class Usmm(Op):
         if not x_is_sparse and not y_is_sparse:
             raise TypeError(x)
 
+        # TODO: Use x @ y and scipy_sparse.issparse(rval) for both sparse
+        # families. Keep the in-place updates on the dense temporary.
         rval = x * y
         if isinstance(rval, scipy_sparse.spmatrix):
             rval = rval.toarray()
@@ -2182,6 +2391,11 @@ class Usmm(Op):
 usmm = Usmm()
 
 
+# TODO: Register Dot with vectorize_graph for dense results. Share the
+# StructuredDot strategy for a fixed sparse left operand. For a fixed
+# sparse right operand, fold dense batch and row axes into one row axis.
+# Restore batch and vector dimensions after one product. Reject batching
+# sparse inputs or producing a batch of sparse outputs explicitly.
 @_vectorize_node.register(StructuredDot)
 def _vectorize_structured_dot(op, node, batch_a, batch_b):
     """Batch StructuredDot(sparse_const, dense): (m,k)@(B...,k,n) -> (B...,m,n).
@@ -2191,6 +2405,9 @@ def _vectorize_structured_dot(op, node, batch_a, batch_b):
     we fold them through the existing 2D StructuredDot with a moveaxis +
     join_dims / split_dims round trip.
     """
+    # TODO: Keep one product for the whole dense batch. Handle vector
+    # operands explicitly when locating the contraction axis and restoring
+    # the result, including batches of scalar products.
     a, b = node.inputs
     if batch_a.type.ndim != a.type.ndim:
         raise NotImplementedError(

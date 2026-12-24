@@ -11,6 +11,11 @@ sp = pytest.importorskip("scipy", minversion="0.7.0")
 @pytest.mark.parametrize("format", ["csc", "csr"], ids=["csc", "csr"])
 @pytest.mark.parametrize("sparse_input", [True, False], ids=["sparse", "dense"])
 def test_block_diagonal(format, sparse_input):
+    # TODO: Regression test a single dense block. Expect one symbolic
+    # sparse result in the requested format, with the original values.
+    # TODO: Regression test the gradient of the sum of the dense result
+    # for a dense and a sparse block. Expect ones in each input's shape
+    # and representation.
     from scipy import sparse as sp_sparse
 
     f_array = sp_sparse.csr_matrix if sparse_input else np.array

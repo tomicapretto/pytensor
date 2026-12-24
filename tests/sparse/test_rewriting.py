@@ -111,6 +111,8 @@ def test_local_mul_s_d():
     reason="This is a C-specific test",
 )
 def test_local_mul_s_v():
+    # TODO: Build mul_s_d with a vector and check that compatible CSR
+    # inputs still select the vector specialization after the merge.
     mode = get_default_mode()
     mode = mode.including("specialize", "local_mul_s_v")
 
@@ -152,6 +154,9 @@ def test_local_structured_add_s_v():
     reason="This is a C-specific test",
 )
 def test_local_sampling_dot_csr():
+    # TODO: Check that unsupported BLAS dtypes skip the CSR rewrite.
+    # If introducing SamplingDot from multiply, test both operand orders
+    # and ensure a shared dense product is not computed twice.
     for sp_format in ["csr"]:  # Not implemented for other format
         inputs = [
             matrix(),

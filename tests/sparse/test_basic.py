@@ -327,6 +327,8 @@ class TestVerifyGradSparse:
 
 
 class TestTranspose:
+    # TODO: Regression test x.transpose() against x.T on a rectangular
+    # CSR matrix. Both results should be sparse CSC with identical values.
     def test_transpose_csc(self):
         spe = scipy_sparse.csc_matrix(scipy_sparse.eye(5, 3))
         a = as_sparse_variable(spe)
@@ -434,6 +436,10 @@ class TestSparseInferShape(utt.InferShapeTester):
         )
 
     def test_sparse_from_list(self):
+        # TODO: Add regression tests with float32 x, float64 values and rows
+        # [1, 3, 1]. Check float64 output and sum both contributions to row 1.
+        # In FAST_COMPILE, summing the dense result must give dense ones for
+        # every values row. A values-only tangent must scatter to the same rows.
         x = matrix("x")
         vals = matrix("vals")
         ilist = lvector("ilist")
@@ -452,6 +458,8 @@ class TestSparseInferShape(utt.InferShapeTester):
 
 
 class TestConversion:
+    # TODO: Regression test sparse inputs to SparseFromDense. Request CSR
+    # from CSC and vice versa, checking both symbolic and runtime formats.
     def test_basic(self):
         test_val = np.random.random((5,)).astype(config.floatX)
         a = pt.as_tensor_variable(test_val)
@@ -524,6 +532,9 @@ class TestConversion:
 
 
 class TestCsmProperties:
+    # TODO: Regression test a one-entry CSR of shape (1, 2**31 + 1) at
+    # column 2**31. Round-trip indices and shape without int32 overflow
+    # or densifying the matrix.
     def test_csm_properties_grad(self):
         sp_types = {"csc": scipy_sparse.csc_matrix, "csr": scipy_sparse.csr_matrix}
 
@@ -588,6 +599,9 @@ class TestCsmProperties:
 
 
 class TestCsm:
+    # TODO: Regression test CSMGrad with two stored inputs and a single
+    # cotangent at the second coordinate. Check static shape (2,) and
+    # values [0, g] even when g_data has static shape (1,).
     def test_csm_grad(self):
         sp_types = {"csc": scipy_sparse.csc_matrix, "csr": scipy_sparse.csr_matrix}
 
@@ -1161,6 +1175,8 @@ class TestRemove0(utt.InferShapeTester):
 
 
 class TestGetItem:
+    # TODO: Regression test x[[0], [0, 1]] on a 2x2 input. Summing
+    # both selected values must give gradient [[1, 1], [0, 0]].
     def setup_method(self):
         self.rng = np.random.default_rng(utt.fetch_seed())
 
@@ -1239,6 +1255,8 @@ class TestGetItem:
         assert x[1:5:2, 0:3].type.shape == (2, 3)
 
     def test_get_item_list_grad(self):
+        # TODO: Regression test x[[0, -2]].sum() on a two-row float32 input.
+        # Expect a float32 gradient with twos in row 0 and zeros in row 1.
         op = sparse.basic.GetItemList()
 
         def op_with_fixed_index(x):
@@ -1283,6 +1301,9 @@ class TestGetItem:
             f2(A[0])
 
     def test_get_item_2lists_grad(self):
+        # TODO: Regression test x[[0, 1, 0], [0, 1, 0]].sum() on a 2x2
+        # float32 input. Expect [[2, 0], [0, 1]] in float32. Also check
+        # that indexing int32 x declares and returns an int32 vector.
         op = sparse.basic.GetItem2Lists()
 
         def op_with_fixed_index(x):
@@ -1536,6 +1557,11 @@ class _TestHVStack(utt.InferShapeTester):
     """
     Test for both HStack and VStack.
     """
+
+    # TODO: Regression test both stacks with an integer CSR and a float
+    # CSC block. Summing all entries with an unstructured gradient must
+    # give sparse config.floatX zeros and floating ones respectively,
+    # each in its input format.
 
     nb = 3  # Number of sparse matrix to stack
     x, mat = _format_info(nb)

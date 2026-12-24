@@ -1,3 +1,6 @@
+# TODO: Start each docstring summary on the same line as the opening quotes.
+# Leave a blank line between the summary and any further details.
+
 from collections.abc import Iterable
 from typing import Literal
 
@@ -14,6 +17,8 @@ from pytensor.tensor.type import DenseTensorType, TensorType
 SparsityTypes = Literal["csr", "csc", "bsr"]
 
 
+# TODO: Update docs. Include sparse arrays alongside matrices and clarify which
+# other inputs are accepted.
 def _is_sparse(x):
     """
 
@@ -54,6 +59,8 @@ class SparseTensorType(TensorType, HasDataType):
         "csc": scipy.sparse.csc_matrix,
         "bsr": scipy.sparse.bsr_matrix,
     }
+    # TODO: Support bool as in TensorType so sparse comparisons can return
+    # SciPy's boolean masks directly. Check backend support for sparse bool data.
     dtype_specs_map = {
         "float32": (float, "npy_float32", "NPY_FLOAT32"),
         "float64": (float, "npy_float64", "NPY_FLOAT64"),

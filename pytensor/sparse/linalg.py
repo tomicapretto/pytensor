@@ -1,3 +1,6 @@
+# TODO: Start each docstring summary on the same line as the opening quotes.
+# Leave a blank line between the summary and any further details.
+
 from typing import Literal
 
 import scipy.sparse

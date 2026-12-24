@@ -1,3 +1,6 @@
+# TODO: Start each docstring summary on the same line as the opening quotes.
+# Leave a blank line between the summary and any further details.
+
 import numpy as np
 import scipy
 
@@ -34,6 +37,8 @@ _is_dense = sparse._is_dense
 # Only drop a constructor when its data length is known to match x.nnz.
 
 
+# TODO: Update docs. Explain when extracted buffers can be reused and when their
+# dtypes require casts.
 @register_specialize
 @node_rewriter([sparse.csm_properties])
 def local_csm_properties_csm(fgraph, node):
@@ -76,6 +81,8 @@ pytensor.compile.optdb.register(
 )
 
 
+# TODO: Update docs. Document supported ranks, dense broadcasting and when the dense
+# buffer can be reused.
 class AddSparseDenseC(_NoPythonCOp):
     """
     Add a sparse and a dense matrix.
@@ -115,6 +122,9 @@ class AddSparseDenseC(_NoPythonCOp):
         return f"{self.__class__.__name__}{{{self.format}{inp}}}"
 
     def make_node(self, x, y):
+        # TODO: Support 1D CSR and pass the sparse shape to validate and
+        # broadcast y. Match AddSparseDense's static shape and infer_shape.
+        # Guard both C rewrites until supported. Never expand y in place.
         x, y = sparse.as_sparse_variable(x), as_tensor_variable(y)
         out_dtype = ps.upcast(x.type.dtype, y.type.dtype)
         if self.inplace:
@@ -141,6 +151,9 @@ class AddSparseDenseC(_NoPythonCOp):
         inplace = int(self.inplace)
         format = {"csc": 0, "csr": 1}[self.format]
         out_typenum = node.outputs[0].type.dtype_specs()[2]
+        # TODO: Fix incorrect results for Fortran-order y. Its strides can
+        # differ from the output copy's. Use z's strides and accumulate
+        # directly into z, which already contains the dense values.
         code = f"""
                 Py_XDECREF({z});
                 if (!{inplace}){{
@@ -246,6 +259,12 @@ pytensor.compile.optdb.register(
 )
 
 
+# TODO: Before re-enabling this C kernel, specialize buffer checks and
+# pointers on the int32 or int64 dtype of indices and indptr. Read a_nrows
+# independently of the index dtype. Use npy_intp for dimensions and loop
+# counters and replace the fixed int32 overflow checks.
+# TODO: Update docs. Describe the compressed CSC inputs and dense right operand
+# required by this specialization.
 class StructuredDotCSC(COp):
     """
     Structured Dot CSC is like `dot`, except that only the gradient wrt non-zero
@@ -443,6 +462,12 @@ class StructuredDotCSC(COp):
 sd_csc = StructuredDotCSC()
 
 
+# TODO: Before re-enabling this C kernel, specialize buffer checks and
+# pointers on the int32 or int64 dtype of indices and indptr. Avoid narrowing
+# column indices or row offsets. Use npy_intp for dimensions and loop
+# counters and replace the fixed int32 overflow checks.
+# TODO: Update docs for the class and c_code. CSR indices are column
+# positions and indptr delimits rows.
 class StructuredDotCSR(COp):
     """
     Structured Dot CSR is like dot, except that only the
@@ -621,8 +646,10 @@ class StructuredDotCSR(COp):
 sd_csr = StructuredDotCSR()
 
 
-# register a specialization to replace StructuredDot -> StructuredDotCSx
-# This is tested in tests/test_basic.py:792
+# TODO: Update StructuredDotCSR and StructuredDotCSC for sparse arrays,
+# both index widths and contraction checks. Benchmark each disabled C
+# specialization against SciPy including conversion costs. Re-enable
+# only those that improve performance and remove the rest.
 @node_rewriter([spm._structured_dot])
 def local_structured_dot(fgraph, node):
     if node.op == spm._structured_dot:
@@ -645,6 +672,10 @@ def local_structured_dot(fgraph, node):
 # register_specialize(local_structured_dot)
 
 
+# TODO: Update docs. Describe CSC buffers, dense operands and the in-place output
+# contract.
+# TODO: Benchmark both variants against the unfused expression. Preserve
+# static output dimensions and align alpha's shape requirements with Usmm.
 class UsmmCscDense(_NoPythonCOp):
     """Performs ``alpha * x @ y + z``.
 
@@ -680,6 +711,10 @@ class UsmmCscDense(_NoPythonCOp):
         x_nrows = as_tensor_variable(x_nrows)
         y = as_tensor_variable(y)
         z = as_tensor_variable(z)
+        # TODO: Support int32 and int64 index buffers in make_node and C.
+        # Read x_nrows independently of the index width. Use npy_intp for
+        # dimensions and loop counters, retain BLAS integer range checks
+        # and consolidate repeated rank checks before accessing dimensions.
         assert x_ind.dtype == "int32"
         assert x_ptr.dtype == "int32"
         assert x_nrows.dtype == "int32"
@@ -760,6 +795,9 @@ class UsmmCscDense(_NoPythonCOp):
         inplace = int(self.inplace)
 
         fail = sub["fail"]
+        # TODO: Use (N - 1) * Sy for nonempty reversed rows.
+        # AXPY reads N elements. Using K can give wrong results
+        # or access memory outside y when K != N.
         rval = f"""
 
         if (PyArray_NDIM({x_val}) != 1) {{PyErr_SetString(PyExc_NotImplementedError, "rank(x_val) != 1"); {fail};}}
@@ -904,7 +942,11 @@ usmm_csc_dense = UsmmCscDense(inplace=False)
 usmm_csc_dense_inplace = UsmmCscDense(inplace=True)
 
 
-# This is tested in tests/test_basic.py:UsmmTests
+# TODO: Match only dense-output Dot with 2D operands, scalar alpha and a
+# dense 2D z. Skip the rewrite if either addend can expand by broadcasting.
+# UsmmCscDense requires z to have the exact product shape, even out of place.
+# TODO: Also match z + alpha * dot(x, y). Pass alpha unchanged for addition
+# and negate it only for z - alpha * dot(x, y).
 local_usmm = PatternNodeRewriter(
     (
         sub,
@@ -1108,6 +1150,8 @@ def local_csm_grad_c(fgraph, node):
 # register_specialize(local_csm_grad_c, 'cxx_only')
 
 
+# TODO: Update docs. Correct the class and make_node docs. The dense operand is 2D
+# and the output is a data vector.
 class MulSDCSC(_NoPythonCOp):
     """Multiplication of sparse matrix by a broadcasted dense vector element-wise.
 
@@ -1247,6 +1291,8 @@ class MulSDCSC(_NoPythonCOp):
 mul_s_d_csc = MulSDCSC()
 
 
+# TODO: Update docs. Document the 2D dense operand and output data vector as for
+# MulSDCSC.
 class MulSDCSR(_NoPythonCOp):
     """Multiplication of sparse matrix by a broadcasted dense vector element-wise.
 
@@ -1437,6 +1483,8 @@ def local_mul_s_d(fgraph, node):
 register_specialize(local_mul_s_d, "cxx_only")
 
 
+# TODO: Update docs. Correct make_node. b is a vector and the kernel returns only
+# the updated data vector.
 class MulSVCSR(_NoPythonCOp):
     """Multiplication of sparse matrix by a broadcasted dense vector element-wise.
 
@@ -1573,6 +1621,10 @@ mul_s_v_csr = MulSVCSR()
 
 
 # register a specialization to replace MulSV -> MulSVCSR
+# TODO: Retarget this specialization to mul_s_d with y.ndim == 1.
+# Keep MulSVCSR for compatible dtypes and shapes. For CSR, benchmark
+# CSAWithData(x, CSAData(x) * y[indices]) as a fusible alternative
+# when y spans all columns and x does not expand.
 @node_rewriter([spm.mul_s_v])
 def local_mul_s_v(fgraph, node):
     if node.op == spm.mul_s_v:
@@ -1607,6 +1659,11 @@ def local_mul_s_v(fgraph, node):
 register_specialize(local_mul_s_v, "cxx_only")
 
 
+# TODO: Skip explicit zeros before adding the vector. Support 1D CSR,
+# validate the vector length before indexing and honor dtype promotion.
+# Revisit this specialization if CSAWithData replaces the original Op.
+# TODO: Update docs. Describe the output data vector. The rewrite reconstructs the
+# sparse result.
 class StructuredAddSparseDenseVectorCSR(_NoPythonCOp):
     """Structured addition of a sparse matrix and a dense vector.
 
@@ -1789,6 +1846,13 @@ def local_structured_add_s_v(fgraph, node):
 register_specialize(local_structured_add_s_v, "cxx_only")
 
 
+# TODO: Modernize the existing CSR specialization. Support int32/int64
+# indices and indptr without narrowing offsets or column indices. Read
+# p_ncols independently and keep BLAS integer range checks. Consider
+# returning only weighted data to avoid copying the structure twice.
+# Benchmark against direct sampling for different densities and dot lengths.
+# TODO: Update docs. Correct make_node to describe the three output buffers and the
+# role of the sampling weights.
 class SamplingDotCSR(_NoPythonCOp):
     r"""
     An operator optimized for calculating the dot product :math:`x y^\top = z`
@@ -2044,7 +2108,15 @@ PyErr_SetString(PyExc_NotImplementedError, "rank(y) != 2"); {fail};}}
 sampling_dot_csr = SamplingDotCSR()
 
 
-# register a specialization to replace SamplingDot -> SamplingDotCsr
+# TODO: Like local_usmm, consider introducing SamplingDot from a graph
+# pattern. Match elementwise multiply(p, x @ y.T) in either order for
+# dense matrices and an exact, non-broadcasted sparse pattern. Preserve
+# dtype, family, format and stored zeros. Avoid duplicating a shared dot
+# and benchmark when sampling beats computing the full dense product.
+#
+# TODO: Restrict this BLAS rewrite to supported real dtypes. In particular,
+# integer dot inputs currently fall through to ddot. Preserve the pattern
+# family and the refined static shape when rebuilding the sparse output.
 @node_rewriter([spm.sampling_dot])
 def local_sampling_dot_csr(fgraph, node):
     if not config.blas__ldflags:

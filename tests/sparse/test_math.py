@@ -74,12 +74,24 @@ class TestAddMul:
         self._testSS(add)
 
     def test_AddSparseDense(self):
+        # TODO: Regression test (2, 3) sparse x plus a static (1, 3) row y.
+        # Check symbolic and runtime shape (2, 3) and grad(sum(x + y), y)
+        # equal to [[2, 2, 2]].
+        # TODO: Regression test non-inplace AddSparseDenseC with Fortran-order
+        # arange(6.).reshape(2, 3) and a single CSR entry 10 at (0, 1).
+        # Check the rewrite fired and only (0, 1) changed, from 1 to 11.
+        # TODO: Cover 1D CSR, both sparse families and operand orders, valid
+        # and invalid broadcasting, static shapes and reduced dense gradients.
+        # Also test strided dense inputs with AddSparseDenseC.
         self._testSD(add)
 
     def test_AddDS(self):
         self._testDS(add)
 
     def test_MulSS(self):
+        # TODO: Cover mixed families in both orders, 1D CSR, dtype promotion
+        # and broadcasting. Check static shapes and gradients for each
+        # expanded operand, including vector/matrix products.
         self._testSS(
             multiply,
             np.array([[1.0, 0], [3, 0], [0, 6]]),
@@ -87,6 +99,9 @@ class TestAddMul:
         )
 
     def test_MulSD(self):
+        # TODO: Cover 1D CSR and both 2D families, mixed dtypes in both
+        # orders, static shapes, incompatible dimensions and broadcasting.
+        # Check both gradients, including vector y with 1D and 2D x.
         self._testSD(
             multiply,
             np.array([[1.0, 0], [3, 0], [0, 6]]),
@@ -268,6 +283,11 @@ class TestComparison:
     }
 
     def __generalized_ss_test(self, pytensorp, symbolicType, testOp, scipyType):
+        # TODO: Comparing only .data misses misplaced True entries. Add a
+        # regression case with equally many matches at different coordinates.
+        # Compare the full result via .toarray() against the elementwise
+        # NumPy comparison of dense inputs. Check dtype, format and family
+        # separately and include sparse eq and neq with shared implicit zeros.
         x = symbolicType()
         y = symbolicType()
 
@@ -280,6 +300,11 @@ class TestComparison:
         assert np.array_equal(f(m1, m2).data, testOp(m1, m2).data)
 
     def __generalized_sd_test(self, pytensorp, symbolicType, testOp, scipyType):
+        # TODO: Test all six comparisons in both orders against NumPy.
+        # Compare arrays directly instead of .data buffers. Check bool dtype,
+        # static shapes, 1D CSR and both stored and implicit zeros.
+        # Regression test the missing pullback with sparse and dense zero
+        # gradients in config.floatX, each matching its input shape.
         x = symbolicType()
         y = matrix()
 
@@ -352,6 +377,15 @@ class TestComparison:
 
 
 class TestStructuredDot:
+    # TODO: Regression test the left pullback in CVM with sparse b and
+    # sparse g_ab for CSR and CSC. Check (g_ab @ b.T) at the left input's
+    # stored coordinates. Exercise both index widths with dense inputs
+    # as well, so the C kernels run alongside the sparse fallback cases.
+    # TODO: Cover both orders with raw ndarrays and sparse arrays. Check
+    # all 1D/2D products, static shapes and incompatible inner dimensions.
+    # TODO: For two diagonal CSR inputs and a full cotangent, the right
+    # gradient currently has off-diagonal entries and CSC format. If both
+    # gradients become structured, check each input's pattern and format.
     def test_structureddot_csc_grad(self):
         spmat = scipy_sparse.csc_matrix(random_lil((4, 3), "float32", 3))
         mat = np.asarray(np.random.standard_normal((3, 2)), "float32")
@@ -443,6 +477,7 @@ class TestStructuredDot:
         )
         f(kernvals, imvals)
 
+    # TODO: Remove BSR cases and their Numba xfails when dropping BSR.
     @pytest.mark.parametrize(
         "sparse_format_a",
         (
@@ -490,7 +525,9 @@ class TestStructuredDot:
         ]:
             a_val = sp_mat[sparse_format_a](random_lil((M, N), sparse_dtype, nnz))
             b_val = sp_mat[sparse_format_b](random_lil((N, K), sparse_dtype, nnz))
-            f(a_val, b_val)  # TODO: Test something
+            # TODO: Compare the full result against a_val.toarray() @
+            # b_val.toarray(). Check shape, dtype, family and format too.
+            f(a_val, b_val)
 
     def test_tensor_dot_types(self):
         x = csc_matrix("x")
@@ -611,6 +648,13 @@ class TestStructuredDot:
 
 
 class TestDots(utt.InferShapeTester):
+    # TODO: Bring TestTrueDot cases here when merging the Ops. Cover all
+    # rank pairs, formats, families and operand orders with both output
+    # modes. Check scalar results, static shapes and contraction errors.
+    # Regression test raw ndarray inputs and known sparse dimensions.
+    # TODO: Check regular gradient values, ranks and representations with
+    # both grad_preserves_dense settings. Verify identical forward products
+    # merge across gradient settings but distinct output modes stay separate.
     def setup_method(self):
         super().setup_method()
         x_size = (10, 100)
@@ -785,6 +829,13 @@ class TestDots(utt.InferShapeTester):
 
 
 class TestUsmm:
+    # TODO: Regression test CVM with CSC x and y[:, 3:0:-1] from a (2, 5)
+    # array. Check both UsmmCscDense variants against z - alpha * (x @ y_rev)
+    # with K = 2 and N = 3 to catch the wrong negative-stride adjustment.
+    # TODO: Check that a static (1, 3) z broadcasts over a (2, 3) product
+    # without inserting Usmm. Cover both signs and verify the coefficient.
+    # Use @ in both reference functions and cover sparse matrices and arrays,
+    # int32/int64 indices and static shapes.
     def setup_method(self):
         x_size = (10, 100)
         y_size = (100, 200)
@@ -1047,6 +1098,14 @@ class TestTrueDot(utt.InferShapeTester):
 
 
 class TestSamplingDot(utt.InferShapeTester):
+    # TODO: Regression test float64 x and y with a float32 pattern.
+    # Check that the symbolic and evaluated outputs are both float64.
+    # TODO: Regression test a (1, n) pattern for an (m, n) product with
+    # m > 1. Reject it instead of broadcasting. Check static and runtime
+    # mismatches, including unequal column counts in x and y.
+    # TODO: Cover CSR/CSC matrices and arrays, both index widths, empty
+    # patterns, explicit zeros and nonbinary weights. Check the stored
+    # coordinates and weighted values as well as the dense result.
     x = [matrix() for t in range(2)]
     x.append(csr_matrix())
     a = [
@@ -1098,12 +1157,19 @@ class TestSamplingDot(utt.InferShapeTester):
         )
 
     def test_grad(self):
+        # TODO: Regression test the regular gradient for p with a sparse
+        # identity pattern and an all-ones cotangent. For x = [[2.], [3.]]
+        # and y = [[4.], [5.]], expect [[8., 10.], [12., 15.]] including
+        # both off-diagonal entries. Check CSR and CSC.
         def _helper(x, y):
             return sampling_dot(x, y, self.a[2])
 
         verify_grad_sparse(_helper, self.a[:2])
 
 
+# TODO: Move these tests to MultiplySparseDense. Add a regression test
+# with one row [0, 0, 2], only the second zero stored, and y = [inf, inf, 3].
+# Expect [0, nan, 6] in Python, with the CSR C rewrite and in Numba.
 class TestMulSV:
     def test_mul_s_v_grad(self):
         sp_types = {"csc": scipy_sparse.csc_matrix, "csr": scipy_sparse.csr_matrix}
@@ -1129,6 +1195,14 @@ class TestMulSV:
 
 
 class TestStructuredAddSparseDenseVector:
+    # TODO: Cover 1D CSR and mixed dtypes.
+    # TODO: Regression test the CSR C rewrite with stored diagonal values
+    # [0, 2] and offsets [5, -2]. Expect an all-zero matrix with and
+    # without the rewrite.
+    # TODO: Regression test the pullback with a full cotangent.
+    # With x = [[1, 0, 0], [0, 2, 0]] and gz all ones, check that gx
+    # vanishes outside x's nonzeros and gy is [1, 1, 0], not [2, 2, 2].
+    # Check the same semantics with and without the CSR C rewrite.
     def test_structured_add_s_v_grad(self):
         sp_types = {"csc": scipy_sparse.csc_matrix, "csr": scipy_sparse.csr_matrix}
         for format in ("csr", "csc"):
@@ -1157,6 +1231,9 @@ class TestStructuredAddSparseDenseVector:
 
 
 class TestAddSparseSparseData(utt.InferShapeTester):
+    # TODO: Regression test the pullback for x = y = [[1., 0.]] with
+    # only column 0 stored. With gz = [[1., 1.]], both gradients must
+    # be [[1., 0.]]. For integer inputs expect sparse config.floatX zeros.
     x = {}
     a = {}
 
@@ -1209,6 +1286,8 @@ def test_useless_conj():
 
 
 class TestSpSum(utt.InferShapeTester):
+    # TODO: Regression test int8 and uint8 reductions. Compare both
+    # the declared and evaluated dtypes with SciPy for every axis.
     # TODO: Cover 1D CSR and rectangular, empty and singleton 2D blocks,
     # negative and invalid axes, static shapes and integer promotion.
     possible_axis = [None, 0, 1]
@@ -1251,8 +1330,9 @@ class TestSpSum(utt.InferShapeTester):
                 )
 
     def test_grad(self):
-        # TODO: Check config.floatX zeros for discrete inputs. In both gradient
-        # paths verify rank, static shape, format and matrix or array type.
+        # TODO: Regression test discrete inputs. Both gradient paths must
+        # return sparse config.floatX zeros with the input shape, format
+        # and matrix or array type.
         for format in sparse_formats:
             for axis in self.possible_axis:
                 for struct in [True, False]:
@@ -1532,11 +1612,17 @@ NegTester = elemwise_checker(psm.neg, np.negative, name="TestNeg")
 
 
 class TestVectorizeSparse:
+    # TODO: Regression test vectorize_graph on Dot with either dense input
+    # batched and a fixed rectangular sparse operand. Compare against NumPy
+    # per batch, check for one Dot and test unsupported sparse batches.
     def _const_csr(self, n=3):
         return as_sparse_variable(scipy_sparse.csr_matrix(np.eye(n, dtype="float64")))
 
     @pytest.mark.parametrize("n_batch_dims", [0, 1, 2])
     def test_structured_dot_batches_dense_input(self, n_batch_dims):
+        # TODO: Include rectangular sparse inputs and vector operands.
+        # Compare against batched NumPy matmul and check that the graph
+        # still contains a single StructuredDot for multiple batch axes.
         # StructuredDot(sparse_const, dense): batch only the dense (right) input.
         # n_batch_dims == 0 exercises the no-batch path: a plain StructuredDot.
         S = self._const_csr(3)
